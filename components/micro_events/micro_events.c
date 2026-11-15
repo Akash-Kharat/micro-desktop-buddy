@@ -46,10 +46,12 @@ const char *micro_event_type_name(micro_event_type_t type)
     case MICRO_EVENT_TOUCH_SWIPE_LEFT:  return "TOUCH_SWIPE_LEFT";
     case MICRO_EVENT_TOUCH_SWIPE_RIGHT: return "TOUCH_SWIPE_RIGHT";
     case MICRO_EVENT_IMU_SHAKE:         return "IMU_SHAKE";
-    case MICRO_EVENT_IMU_TILT:          return "IMU_TILT";
+    case MICRO_EVENT_IMU_PICKUP:        return "IMU_PICKUP";
+    case MICRO_EVENT_IMU_ORIENTATION:   return "IMU_ORIENTATION";
     case MICRO_EVENT_PWR_SHORT_PRESS:   return "PWR_SHORT_PRESS";
     case MICRO_EVENT_PWR_LONG_PRESS:    return "PWR_LONG_PRESS";
     case MICRO_EVENT_BATTERY_LOW:       return "BATTERY_LOW";
+    case MICRO_EVENT_ALARM_TRIGGER:     return "ALARM_TRIGGER";
     case MICRO_EVENT_TICK_1S:           return "TICK_1S";
     case MICRO_EVENT_NONE:
     default:                            return "NONE";

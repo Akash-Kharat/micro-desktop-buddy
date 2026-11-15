@@ -8,6 +8,14 @@
 extern "C" {
 #endif
 
+typedef enum {
+    MICRO_ORIENT_UPRIGHT = 0,
+    MICRO_ORIENT_TILT_LEFT,
+    MICRO_ORIENT_TILT_RIGHT,
+    MICRO_ORIENT_FACE_UP,
+    MICRO_ORIENT_FACE_DOWN,
+} micro_orientation_t;
+
 typedef struct {
     float accel_x_g;
     float accel_y_g;
@@ -17,20 +25,11 @@ typedef struct {
     float gyro_z_dps;
 } micro_imu_data_t;
 
-/**
- * @brief Initialize QMI8658C 6-axis IMU.
- */
 esp_err_t micro_imu_init(void);
-
-/**
- * @brief Read accelerometer (g) and gyroscope (deg/s) data.
- */
 esp_err_t micro_imu_read(micro_imu_data_t *out);
-
-/**
- * @brief Helper to check if acceleration magnitude indicates a shake.
- */
 bool micro_imu_is_shaken(const micro_imu_data_t *data, float threshold_g);
+bool micro_imu_is_picked_up(const micro_imu_data_t *data);
+micro_orientation_t micro_imu_get_orientation(const micro_imu_data_t *data);
 
 #ifdef __cplusplus
 }

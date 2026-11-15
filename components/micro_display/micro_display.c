@@ -2,11 +2,11 @@
 #include "micro_board.h"
 #include "micro_spi.h"
 #include "driver/ledc.h"
-#include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_vendor.h"
 #include "esp_log.h"
+#include "esp_lvgl_port.h"
 
 static const char *TAG = "micro_display";
 
@@ -15,8 +15,10 @@ static const char *TAG = "micro_display";
 #define LCD_BL_LEDC_CHANNEL LEDC_CHANNEL_0
 #define LCD_BL_LEDC_RES     LEDC_TIMER_10_BIT
 
+static esp_lcd_panel_io_handle_t s_io_handle = NULL;
 static esp_lcd_panel_handle_t s_panel = NULL;
-static uint16_t *s_fb = NULL;
+static lv_display_t *s_lv_disp = NULL;
+static uint8_t s_rotation = 0;
 
 static esp_err_t backlight_init(void)
 {
@@ -50,7 +52,6 @@ esp_err_t micro_display_init(void)
     ESP_ERROR_CHECK(micro_spi_init());
     ESP_ERROR_CHECK(backlight_init());
 
-    esp_lcd_panel_io_handle_t io_handle = NULL;
     esp_lcd_panel_io_spi_config_t io_cfg = {
         .dc_gpio_num = MICRO_PIN_LCD_DC,
         .cs_gpio_num = MICRO_PIN_LCD_CS,
@@ -60,36 +61,108 @@ esp_err_t micro_display_init(void)
         .spi_mode = 0,
         .trans_queue_depth = 10,
     };
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)MICRO_LCD_SPI_HOST, &io_cfg, &io_handle));
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)MICRO_LCD_SPI_HOST, &io_cfg, &s_io_handle));
 
     esp_lcd_panel_dev_config_t panel_cfg = {
         .reset_gpio_num = MICRO_PIN_LCD_RST,
         .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
         .bits_per_pixel = 16,
     };
-    ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(io_handle, &panel_cfg, &s_panel));
+    ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(s_io_handle, &panel_cfg, &s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_set_gap(s_panel, MICRO_LCD_X_OFFSET, MICRO_LCD_Y_OFFSET));
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(s_panel, true));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, true));
 
-    size_t fb_bytes = (size_t)MICRO_LCD_WIDTH * MICRO_LCD_HEIGHT * sizeof(uint16_t);
-    s_fb = heap_caps_malloc(fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (s_fb == NULL) {
-        s_fb = heap_caps_malloc(fb_bytes, MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-    }
-    if (s_fb == NULL) {
-        ESP_LOGE(TAG, "Failed to allocate %u-byte framebuffer", (unsigned)fb_bytes);
-        return ESP_ERR_NO_MEM;
+    const lvgl_port_cfg_t lvgl_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+    ESP_ERROR_CHECK(lvgl_port_init(&lvgl_cfg));
+
+    const lvgl_port_display_cfg_t disp_cfg = {
+        .io_handle = s_io_handle,
+        .panel_handle = s_panel,
+        .buffer_size = MICRO_LCD_WIDTH * 40,
+        .double_buffer = true,
+        .hres = MICRO_LCD_WIDTH,
+        .vres = MICRO_LCD_HEIGHT,
+        .monochrome = false,
+        .color_format = LV_COLOR_FORMAT_RGB565,
+        .rotation = {
+            .swap_xy = false,
+            .mirror_x = false,
+            .mirror_y = false,
+        },
+        .flags = {
+            .buff_dma = 1,
+            .swap_bytes = 1,
+        },
+    };
+    s_lv_disp = lvgl_port_add_disp(&disp_cfg);
+    if (s_lv_disp == NULL) {
+        return ESP_FAIL;
     }
 
-    micro_display_clear(micro_rgb565(0, 0, 0));
-    ESP_ERROR_CHECK(micro_display_flush());
     ESP_ERROR_CHECK(micro_display_set_backlight(80));
-
-    ESP_LOGI(TAG, "ST7789V2 initialized (%dx%d)", MICRO_LCD_WIDTH, MICRO_LCD_HEIGHT);
+    ESP_LOGI(TAG, "ST7789V2 + LVGL initialized (%dx%d)", MICRO_LCD_WIDTH, MICRO_LCD_HEIGHT);
     return ESP_OK;
+}
+
+esp_err_t micro_display_set_rotation(uint8_t rot)
+{
+    if (s_panel == NULL || s_lv_disp == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_rotation = rot % 4;
+    lv_display_rotation_t lv_rot = LV_DISPLAY_ROTATION_0;
+    int gx = MICRO_LCD_X_OFFSET;
+    int gy = MICRO_LCD_Y_OFFSET;
+
+    switch (s_rotation) {
+    case 1:
+        lv_rot = LV_DISPLAY_ROTATION_90;
+        gx = MICRO_LCD_Y_OFFSET;
+        gy = MICRO_LCD_X_OFFSET;
+        break;
+    case 2:
+        lv_rot = LV_DISPLAY_ROTATION_180;
+        break;
+    case 3:
+        lv_rot = LV_DISPLAY_ROTATION_270;
+        gx = MICRO_LCD_Y_OFFSET;
+        gy = MICRO_LCD_X_OFFSET;
+        break;
+    case 0:
+    default:
+        lv_rot = LV_DISPLAY_ROTATION_0;
+        break;
+    }
+
+    if (lvgl_port_lock(0)) {
+        lv_display_set_rotation(s_lv_disp, lv_rot);
+        esp_lcd_panel_set_gap(s_panel, gx, gy);
+        lvgl_port_unlock();
+    }
+    return ESP_OK;
+}
+
+uint8_t micro_display_get_rotation(void)
+{
+    return s_rotation;
+}
+
+int micro_display_get_width(void)
+{
+    return (s_rotation % 2 == 1) ? MICRO_LCD_HEIGHT : MICRO_LCD_WIDTH;
+}
+
+int micro_display_get_height(void)
+{
+    return (s_rotation % 2 == 1) ? MICRO_LCD_WIDTH : MICRO_LCD_HEIGHT;
+}
+
+lv_display_t *micro_display_get_lv_disp(void)
+{
+    return s_lv_disp;
 }
 
 esp_err_t micro_display_set_backlight(uint8_t percent)
@@ -100,38 +173,4 @@ esp_err_t micro_display_set_backlight(uint8_t percent)
     uint32_t duty = ((1U << 10) - 1U) * percent / 100U;
     ESP_ERROR_CHECK(ledc_set_duty(LCD_BL_LEDC_MODE, LCD_BL_LEDC_CHANNEL, duty));
     return ledc_update_duty(LCD_BL_LEDC_MODE, LCD_BL_LEDC_CHANNEL);
-}
-
-uint16_t *micro_display_get_fb(void)
-{
-    return s_fb;
-}
-
-void micro_display_clear(uint16_t rgb565)
-{
-    if (s_fb == NULL) {
-        return;
-    }
-    size_t count = (size_t)MICRO_LCD_WIDTH * MICRO_LCD_HEIGHT;
-    for (size_t i = 0; i < count; i++) {
-        s_fb[i] = rgb565;
-    }
-}
-
-esp_err_t micro_display_flush(void)
-{
-    if (s_panel == NULL || s_fb == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    /* Stream in 40-line strips so SPI DMA works seamlessly even when s_fb is in PSRAM */
-    const int strip_h = 40;
-    for (int y = 0; y < MICRO_LCD_HEIGHT; y += strip_h) {
-        int h = (y + strip_h <= MICRO_LCD_HEIGHT) ? strip_h : (MICRO_LCD_HEIGHT - y);
-        esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, 0, y, MICRO_LCD_WIDTH, y + h,
-                                                  s_fb + (size_t)y * MICRO_LCD_WIDTH);
-        if (err != ESP_OK) {
-            return err;
-        }
-    }
-    return ESP_OK;
 }

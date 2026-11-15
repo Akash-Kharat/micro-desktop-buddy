@@ -14,7 +14,6 @@ static i2c_master_dev_handle_t s_imu_dev = NULL;
 #define QMI8658_REG_CTRL7       0x08
 #define QMI8658_REG_AX_L        0x35
 
-/* ±4g => 8192 LSB/g; ±512 dps => 64 LSB/dps */
 #define QMI8658_ACCEL_SCALE_4G  (1.0f / 8192.0f)
 #define QMI8658_GYRO_SCALE_512  (1.0f / 64.0f)
 
@@ -37,9 +36,9 @@ esp_err_t micro_imu_init(void)
     }
 
     ESP_ERROR_CHECK(micro_i2c_write_byte(s_imu_dev, QMI8658_REG_CTRL1, 0x60));
-    ESP_ERROR_CHECK(micro_i2c_write_byte(s_imu_dev, QMI8658_REG_CTRL2, 0x15)); /* ±4g, ~125Hz */
-    ESP_ERROR_CHECK(micro_i2c_write_byte(s_imu_dev, QMI8658_REG_CTRL3, 0x55)); /* ±512dps, ~125Hz */
-    ESP_ERROR_CHECK(micro_i2c_write_byte(s_imu_dev, QMI8658_REG_CTRL7, 0x03)); /* Enable Accel + Gyro */
+    ESP_ERROR_CHECK(micro_i2c_write_byte(s_imu_dev, QMI8658_REG_CTRL2, 0x15));
+    ESP_ERROR_CHECK(micro_i2c_write_byte(s_imu_dev, QMI8658_REG_CTRL3, 0x55));
+    ESP_ERROR_CHECK(micro_i2c_write_byte(s_imu_dev, QMI8658_REG_CTRL7, 0x03));
 
     ESP_LOGI(TAG, "QMI8658C initialized (WHO_AM_I=0x%02X)", who_am_i);
     return ESP_OK;
@@ -82,4 +81,33 @@ bool micro_imu_is_shaken(const micro_imu_data_t *data, float threshold_g)
                       data->accel_y_g * data->accel_y_g +
                       data->accel_z_g * data->accel_z_g);
     return fabsf(mag - 1.0f) > threshold_g;
+}
+
+bool micro_imu_is_picked_up(const micro_imu_data_t *data)
+{
+    if (data == NULL) {
+        return false;
+    }
+    float gyro_mag = fabsf(data->gyro_x_dps) + fabsf(data->gyro_y_dps) + fabsf(data->gyro_z_dps);
+    return (gyro_mag > 140.0f) && !micro_imu_is_shaken(data, 0.85f);
+}
+
+micro_orientation_t micro_imu_get_orientation(const micro_imu_data_t *data)
+{
+    if (data == NULL) {
+        return MICRO_ORIENT_UPRIGHT;
+    }
+    if (data->accel_z_g > 0.75f) {
+        return MICRO_ORIENT_FACE_UP;
+    }
+    if (data->accel_z_g < -0.75f) {
+        return MICRO_ORIENT_FACE_DOWN;
+    }
+    if (data->accel_x_g > 0.65f) {
+        return MICRO_ORIENT_TILT_RIGHT;
+    }
+    if (data->accel_x_g < -0.65f) {
+        return MICRO_ORIENT_TILT_LEFT;
+    }
+    return MICRO_ORIENT_UPRIGHT;
 }

@@ -13,6 +13,7 @@ static const char *TAG = "micro_audio";
 #define BUZZER_LEDC_RES     LEDC_TIMER_10_BIT
 
 static bool s_initialized = false;
+static bool s_enabled = true;
 
 esp_err_t micro_audio_init(void)
 {
@@ -46,6 +47,19 @@ esp_err_t micro_audio_init(void)
     return ESP_OK;
 }
 
+void micro_audio_set_enabled(bool enabled)
+{
+    s_enabled = enabled;
+    if (!enabled && s_initialized) {
+        (void)micro_audio_stop();
+    }
+}
+
+bool micro_audio_is_enabled(void)
+{
+    return s_enabled;
+}
+
 esp_err_t micro_audio_stop(void)
 {
     return ledc_stop(BUZZER_LEDC_MODE, BUZZER_LEDC_CHANNEL, 0);
@@ -56,14 +70,14 @@ esp_err_t micro_audio_play_tone(uint32_t freq_hz, uint32_t duration_ms)
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (freq_hz == 0) {
+    if (!s_enabled || freq_hz == 0) {
         micro_audio_stop();
         vTaskDelay(pdMS_TO_TICKS(duration_ms));
         return ESP_OK;
     }
 
     ESP_ERROR_CHECK(ledc_set_freq(BUZZER_LEDC_MODE, BUZZER_LEDC_TIMER, freq_hz));
-    ESP_ERROR_CHECK(ledc_set_duty(BUZZER_LEDC_MODE, BUZZER_LEDC_CHANNEL, 512)); /* 50% duty */
+    ESP_ERROR_CHECK(ledc_set_duty(BUZZER_LEDC_MODE, BUZZER_LEDC_CHANNEL, 512));
     ESP_ERROR_CHECK(ledc_update_duty(BUZZER_LEDC_MODE, BUZZER_LEDC_CHANNEL));
     vTaskDelay(pdMS_TO_TICKS(duration_ms));
     return micro_audio_stop();
@@ -74,29 +88,58 @@ esp_err_t micro_audio_play_sfx(micro_sfx_t sfx)
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (!s_enabled) {
+        return ESP_OK;
+    }
     switch (sfx) {
+    case MICRO_SFX_STARTUP:
+        micro_audio_play_tone(523, 55);
+        micro_audio_play_tone(659, 55);
+        micro_audio_play_tone(784, 55);
+        micro_audio_play_tone(1046, 95);
+        break;
     case MICRO_SFX_CHIRP:
         micro_audio_play_tone(1200, 45);
         micro_audio_play_tone(1600, 55);
         break;
     case MICRO_SFX_HAPPY:
-        micro_audio_play_tone(880, 60);
-        micro_audio_play_tone(1175, 60);
-        micro_audio_play_tone(1568, 90);
+        micro_audio_play_tone(880, 55);
+        micro_audio_play_tone(1175, 55);
+        micro_audio_play_tone(1568, 85);
+        break;
+    case MICRO_SFX_SAD:
+        micro_audio_play_tone(494, 110);
+        micro_audio_play_tone(440, 110);
+        micro_audio_play_tone(349, 170);
+        break;
+    case MICRO_SFX_CURIOUS:
+        micro_audio_play_tone(740, 55);
+        micro_audio_play_tone(1108, 85);
+        break;
+    case MICRO_SFX_SURPRISED:
+        micro_audio_play_tone(1318, 40);
+        micro_audio_play_tone(1975, 70);
         break;
     case MICRO_SFX_SLEEPY:
         micro_audio_play_tone(523, 120);
         micro_audio_play_tone(392, 180);
         break;
     case MICRO_SFX_DIZZY:
-        micro_audio_play_tone(700, 50);
-        micro_audio_play_tone(500, 50);
-        micro_audio_play_tone(700, 50);
-        micro_audio_play_tone(450, 80);
+        micro_audio_play_tone(700, 45);
+        micro_audio_play_tone(500, 45);
+        micro_audio_play_tone(700, 45);
+        micro_audio_play_tone(450, 75);
+        break;
+    case MICRO_SFX_ALARM:
+        micro_audio_play_tone(1568, 80);
+        micro_audio_play_tone(0, 50);
+        micro_audio_play_tone(1568, 80);
+        micro_audio_play_tone(0, 50);
+        micro_audio_play_tone(2093, 140);
         break;
     case MICRO_SFX_BOOP:
     default:
-        micro_audio_play_tone(1046, 50);
+        micro_audio_play_tone(1046, 45);
         break;
     }
     return ESP_OK;
