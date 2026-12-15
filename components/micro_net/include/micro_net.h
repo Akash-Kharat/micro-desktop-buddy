@@ -46,6 +46,12 @@ esp_err_t micro_net_set_ap_enabled(bool enable);
  */
 esp_err_t micro_net_ble_disconnect(void);
 
+/**
+ * @brief Send a BLE HID Consumer Control media key tap (press + 30ms + release).
+ * @param key_mask Bitmask: 0x01=Play/Pause, 0x02=Next, 0x04=Prev, 0x08=Vol+, 0x10=Vol-
+ */
+esp_err_t micro_net_ble_send_media_key(uint8_t key_mask);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,10 +1,12 @@
 #include "micro_net.h"
+#include "micro_power.h"
 #include "micro_rtc.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include "esp_event.h"
@@ -38,6 +40,13 @@ static esp_netif_t *s_ap_netif = NULL;
 static httpd_handle_t s_httpd = NULL;
 static uint8_t s_ble_addr_type = 0;
 static uint16_t s_ble_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+static uint16_t s_hid_report_handle = 0;
+static uint16_t s_bat_level_handle = 0;
+static uint8_t s_hid_protocol_mode = 1;
+static uint8_t s_wifi_retry_cnt = 0;
+#define MICRO_WIFI_MAX_RETRIES 3
+
+void ble_store_config_init(void);
 
 static void lock_info(void)
 {
@@ -268,8 +277,14 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_info.ip_str[0] = '\0';
         s_info.rssi = 0;
         unlock_info();
-        esp_wifi_connect();
+        if (s_wifi_retry_cnt < MICRO_WIFI_MAX_RETRIES) {
+            s_wifi_retry_cnt++;
+            esp_wifi_connect();
+        } else {
+            ESP_LOGW(TAG, "Wi-Fi connect failed after %d tries (pausing retries so BLE stays stable)", MICRO_WIFI_MAX_RETRIES);
+        }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        s_wifi_retry_cnt = 0;
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)data;
         wifi_ap_record_t ap_info = {0};
         (void)esp_wifi_sta_get_ap_info(&ap_info);
@@ -279,10 +294,13 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_info.rssi = ap_info.rssi;
         snprintf(s_info.ssid, sizeof(s_info.ssid), "%s", (const char *)ap_info.ssid);
         snprintf(s_info.ip_str, sizeof(s_info.ip_str), IPSTR, IP2STR(&event->ip_info.ip));
+        bool ap_on = s_info.ap_active;
         unlock_info();
 
         ESP_LOGI(TAG, "Wi-Fi connected: SSID=%s IP=%s RSSI=%d", s_info.ssid, s_info.ip_str, s_info.rssi);
-        start_http_portal();
+        if (ap_on) {
+            start_http_portal();
+        }
         (void)micro_net_sync_time();
     }
 }
@@ -293,20 +311,228 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 
 static void ble_advertise(void);
 
+static int gatt_dis_cb(uint16_t conn_handle, uint16_t attr_handle,
+                       struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle;
+    (void)attr_handle;
+    const char *str = (const char *)arg;
+    return (os_mbuf_append(ctxt->om, str, (uint16_t)strlen(str)) == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+static int gatt_buddy_cb(uint16_t conn_handle, uint16_t attr_handle,
+                         struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        micro_net_info_t info;
+        micro_net_get_info(&info);
+        char msg[128];
+        int n = snprintf(msg, sizeof(msg), "WIFI=%d;IP=%s;NTP=%d;MAC=%s",
+                         info.wifi_connected ? 1 : 0,
+                         info.ip_str[0] ? info.ip_str : "-",
+                         info.sntp_synced ? 1 : 0,
+                         info.mac_str);
+        return (os_mbuf_append(ctxt->om, msg, (uint16_t)n) == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        char buf[64] = {0};
+        uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+        if (len >= sizeof(buf)) {
+            len = sizeof(buf) - 1;
+        }
+        ble_hs_mbuf_to_flat(ctxt->om, buf, len, NULL);
+        buf[len] = '\0';
+        if (strncmp(buf, "TIME:", 5) == 0) {
+            time_t ep = (time_t)strtoll(buf + 5, NULL, 10);
+            if (ep > 1700000000) {
+                struct timeval tv = {.tv_sec = ep, .tv_usec = 0};
+                settimeofday(&tv, NULL);
+                struct tm tm_now = {0};
+                localtime_r(&ep, &tm_now);
+                (void)micro_rtc_set_time(&tm_now);
+            }
+        }
+        return 0;
+    }
+    return BLE_ATT_ERR_UNLIKELY;
+}
+
+static const uint8_t s_hid_report_map[] = {
+    0x05, 0x0C, /* Usage Page (Consumer) */
+    0x09, 0x01, /* Usage (Consumer Control) */
+    0xA1, 0x01, /* Collection (Application) */
+    0x85, 0x01, /*   Report ID (1) */
+    0x15, 0x00, /*   Logical Minimum (0) */
+    0x25, 0x01, /*   Logical Maximum (1) */
+    0x75, 0x01, /*   Report Size (1) */
+    0x95, 0x06, /*   Report Count (6) */
+    0x09, 0xCD, /*   Usage (Play/Pause) */
+    0x09, 0xB5, /*   Usage (Scan Next Track) */
+    0x09, 0xB6, /*   Usage (Scan Previous Track) */
+    0x09, 0xE9, /*   Usage (Volume Increment) */
+    0x09, 0xEA, /*   Usage (Volume Decrement) */
+    0x09, 0xE2, /*   Usage (Mute) */
+    0x81, 0x02, /*   Input (Data,Var,Abs) */
+    0x75, 0x02, /*   Report Size (2) */
+    0x95, 0x01, /*   Report Count (1) */
+    0x81, 0x03, /*   Input (Const) */
+    0xC0        /* End Collection */
+};
+
+static int gatt_bat_cb(uint16_t conn_handle, uint16_t attr_handle,
+                       struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+    int mv = 4000;
+    (void)micro_power_read_battery_mv(&mv);
+    uint8_t pct = micro_power_mv_to_percent(mv);
+    return (os_mbuf_append(ctxt->om, &pct, 1) == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+static int gatt_hid_cb(uint16_t conn_handle, uint16_t attr_handle,
+                       struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle;
+    (void)attr_handle;
+    int id = (int)(intptr_t)arg;
+    if (id == 0) { /* HID Info */
+        static const uint8_t info[4] = {0x11, 0x01, 0x00, 0x03};
+        return (os_mbuf_append(ctxt->om, info, sizeof(info)) == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    } else if (id == 1) { /* Report Map */
+        return (os_mbuf_append(ctxt->om, s_hid_report_map, sizeof(s_hid_report_map)) == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    } else if (id == 2) { /* Input Report */
+        uint8_t zero = 0;
+        return (os_mbuf_append(ctxt->om, &zero, 1) == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    } else if (id == 3) { /* HID Control Point */
+        return 0;
+    } else if (id == 4) { /* Protocol Mode */
+        if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+            return (os_mbuf_append(ctxt->om, &s_hid_protocol_mode, 1) == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+        } else if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR && OS_MBUF_PKTLEN(ctxt->om) >= 1) {
+            ble_hs_mbuf_to_flat(ctxt->om, &s_hid_protocol_mode, 1, NULL);
+            return 0;
+        }
+    }
+    return BLE_ATT_ERR_UNLIKELY;
+}
+
+static int gatt_hid_dsc_cb(uint16_t conn_handle, uint16_t attr_handle,
+                           struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle;
+    (void)attr_handle;
+    (void)arg;
+    static const uint8_t ref[2] = {0x01, 0x01}; /* Report ID 1, Input */
+    return (os_mbuf_append(ctxt->om, ref, sizeof(ref)) == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+static const struct ble_gatt_svc_def s_gatt_svcs[] = {
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = BLE_UUID16_DECLARE(0x180A), /* Device Info */
+        .characteristics = (struct ble_gatt_chr_def[]) {
+            {
+                .uuid = BLE_UUID16_DECLARE(0x2A29),
+                .access_cb = gatt_dis_cb,
+                .arg = "MICRO",
+                .flags = BLE_GATT_CHR_F_READ,
+            },
+            {
+                .uuid = BLE_UUID16_DECLARE(0x2A24),
+                .access_cb = gatt_dis_cb,
+                .arg = "ESP32-S3 Watch Buddy",
+                .flags = BLE_GATT_CHR_F_READ,
+            },
+            {0}
+        },
+    },
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = BLE_UUID16_DECLARE(0x180F), /* Battery Service */
+        .characteristics = (struct ble_gatt_chr_def[]) {
+            {
+                .uuid = BLE_UUID16_DECLARE(0x2A19),
+                .access_cb = gatt_bat_cb,
+                .val_handle = &s_bat_level_handle,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+            },
+            {0}
+        },
+    },
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = BLE_UUID16_DECLARE(0x1812), /* HID (HOGP Watch/Media Control) */
+        .characteristics = (struct ble_gatt_chr_def[]) {
+            {
+                .uuid = BLE_UUID16_DECLARE(0x2A4A),
+                .access_cb = gatt_hid_cb,
+                .arg = (void *)0,
+                .flags = BLE_GATT_CHR_F_READ,
+            },
+            {
+                .uuid = BLE_UUID16_DECLARE(0x2A4B),
+                .access_cb = gatt_hid_cb,
+                .arg = (void *)1,
+                .flags = BLE_GATT_CHR_F_READ,
+            },
+            {
+                .uuid = BLE_UUID16_DECLARE(0x2A4D),
+                .access_cb = gatt_hid_cb,
+                .arg = (void *)2,
+                .val_handle = &s_hid_report_handle,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+                .descriptors = (struct ble_gatt_dsc_def[]) {
+                    {
+                        .uuid = BLE_UUID16_DECLARE(0x2908),
+                        .att_flags = BLE_ATT_F_READ,
+                        .access_cb = gatt_hid_dsc_cb,
+                    },
+                    {0}
+                },
+            },
+            {
+                .uuid = BLE_UUID16_DECLARE(0x2A4C),
+                .access_cb = gatt_hid_cb,
+                .arg = (void *)3,
+                .flags = BLE_GATT_CHR_F_WRITE_NO_RSP,
+            },
+            {
+                .uuid = BLE_UUID16_DECLARE(0x2A4E),
+                .access_cb = gatt_hid_cb,
+                .arg = (void *)4,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE_NO_RSP,
+            },
+            {0}
+        },
+    },
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = BLE_UUID16_DECLARE(0xFFE0), /* MICRO Buddy Custom Service */
+        .characteristics = (struct ble_gatt_chr_def[]) {
+            {
+                .uuid = BLE_UUID16_DECLARE(0xFFE1),
+                .access_cb = gatt_buddy_cb,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE,
+            },
+            {0}
+        },
+    },
+    {0}
+};
+
 static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
+        ESP_LOGI(TAG, "BLE connect status=%d handle=%u", event->connect.status, event->connect.conn_handle);
         if (event->connect.status == 0) {
             s_ble_conn_handle = event->connect.conn_handle;
-            struct ble_gap_upd_params upd = {
-                .itvl_min = 24,
-                .itvl_max = 40,
-                .latency = 0,
-                .supervision_timeout = 150, /* 1.5s fast disconnect detection */
-            };
-            (void)ble_gap_update_params(s_ble_conn_handle, &upd);
             struct ble_gap_conn_desc desc;
             if (ble_gap_conn_find(event->connect.conn_handle, &desc) == 0) {
                 const uint8_t *a = desc.peer_ota_addr.val;
@@ -322,6 +548,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         }
         break;
     case BLE_GAP_EVENT_DISCONNECT:
+        ESP_LOGI(TAG, "BLE disconnected (reason=0x%02X)", event->disconnect.reason);
         s_ble_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         lock_info();
         s_info.ble_connected = false;
@@ -329,6 +556,13 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         unlock_info();
         ble_advertise();
         break;
+    case BLE_GAP_EVENT_REPEAT_PAIRING: {
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+            ble_store_util_delete_peer(&desc.peer_id_addr);
+        }
+        return BLE_GAP_REPEAT_PAIRING_RETRY;
+    }
     default:
         break;
     }
@@ -339,16 +573,35 @@ static void ble_advertise(void)
 {
     struct ble_hs_adv_fields fields = {0};
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+    fields.appearance = 0x00C0; /* Generic Watch */
+    fields.appearance_is_present = 1;
+    static const ble_uuid16_t hid_uuid[] = {BLE_UUID16_INIT(0x1812)};
+    fields.uuids16 = (ble_uuid16_t *)hid_uuid;
+    fields.num_uuids16 = 1;
+    fields.uuids16_is_complete = 0;
     const char *name = ble_svc_gap_device_name();
     fields.name = (uint8_t *)name;
     fields.name_len = (uint8_t)strlen(name);
     fields.name_is_complete = 1;
-    ble_gap_adv_set_fields(&fields);
+    (void)ble_gap_adv_set_fields(&fields);
+
+    struct ble_hs_adv_fields rsp_fields = {0};
+    static const ble_uuid16_t adv_uuids[] = {
+        BLE_UUID16_INIT(0x180F),
+        BLE_UUID16_INIT(0x180A),
+        BLE_UUID16_INIT(0xFFE0),
+    };
+    rsp_fields.uuids16 = (ble_uuid16_t *)adv_uuids;
+    rsp_fields.num_uuids16 = 3;
+    rsp_fields.uuids16_is_complete = 1;
+    (void)ble_gap_adv_rsp_set_fields(&rsp_fields);
 
     struct ble_gap_adv_params adv_params = {0};
     adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
     adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
-    ble_gap_adv_start(s_ble_addr_type, NULL, BLE_HS_FOREVER, &adv_params, ble_gap_event_cb, NULL);
+    adv_params.itvl_min = BLE_GAP_ADV_FAST_INTERVAL1_MIN;
+    adv_params.itvl_max = BLE_GAP_ADV_FAST_INTERVAL1_MAX;
+    (void)ble_gap_adv_start(s_ble_addr_type, NULL, BLE_HS_FOREVER, &adv_params, ble_gap_event_cb, NULL);
 }
 
 static void ble_on_sync(void)
@@ -362,6 +615,17 @@ static void nimble_host_task(void *param)
     (void)param;
     nimble_port_run();
     nimble_port_freertos_deinit();
+}
+
+static void fill_wpa2_ap_config(wifi_config_t *ap_cfg)
+{
+    memset(ap_cfg, 0, sizeof(*ap_cfg));
+    snprintf((char *)ap_cfg->ap.ssid, sizeof(ap_cfg->ap.ssid), "MICRO-Buddy");
+    ap_cfg->ap.ssid_len = 11;
+    snprintf((char *)ap_cfg->ap.password, sizeof(ap_cfg->ap.password), "micro1234");
+    ap_cfg->ap.channel = 1;
+    ap_cfg->ap.max_connection = 4;
+    ap_cfg->ap.authmode = WIFI_AUTH_WPA2_PSK;
 }
 
 esp_err_t micro_net_init(void)
@@ -403,15 +667,8 @@ esp_err_t micro_net_init(void)
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
         s_info.ap_active = false;
     } else {
-        wifi_config_t ap_cfg = {
-            .ap = {
-                .ssid = "MICRO-Buddy",
-                .ssid_len = 11,
-                .channel = 1,
-                .max_connection = 4,
-                .authmode = WIFI_AUTH_OPEN,
-            },
-        };
+        wifi_config_t ap_cfg;
+        fill_wpa2_ap_config(&ap_cfg);
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
         s_info.ap_active = true;
@@ -429,8 +686,19 @@ esp_err_t micro_net_init(void)
     if (nimble_port_init() == ESP_OK) {
         ble_svc_gap_init();
         ble_svc_gatt_init();
+        (void)ble_gatts_count_cfg(s_gatt_svcs);
+        (void)ble_gatts_add_svcs(s_gatt_svcs);
         ble_svc_gap_device_name_set("MICRO-Buddy");
+        ble_svc_gap_device_appearance_set(0x00C0);
+        ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_NO_IO;
+        ble_hs_cfg.sm_bonding = 1;
+        ble_hs_cfg.sm_mitm = 0;
+        ble_hs_cfg.sm_sc = 1;
+        ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+        ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+        ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
         ble_hs_cfg.sync_cb = ble_on_sync;
+        ble_store_config_init();
         nimble_port_freertos_init(nimble_host_task);
         ESP_LOGI(TAG, "BLE advertising started as MICRO-Buddy");
     }
@@ -457,7 +725,9 @@ void micro_net_get_info(micro_net_info_t *out)
 esp_err_t micro_net_sync_time(void)
 {
     if (!s_info.wifi_connected) {
-        return ESP_ERR_INVALID_STATE;
+        s_wifi_retry_cnt = 0;
+        (void)esp_wifi_connect();
+        return ESP_OK;
     }
     esp_sntp_restart();
     return ESP_OK;
@@ -466,15 +736,8 @@ esp_err_t micro_net_sync_time(void)
 esp_err_t micro_net_set_ap_enabled(bool enable)
 {
     if (enable) {
-        wifi_config_t ap_cfg = {
-            .ap = {
-                .ssid = "MICRO-Buddy",
-                .ssid_len = 11,
-                .channel = 1,
-                .max_connection = 4,
-                .authmode = WIFI_AUTH_OPEN,
-            },
-        };
+        wifi_config_t ap_cfg;
+        fill_wpa2_ap_config(&ap_cfg);
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
         start_http_portal();
@@ -494,13 +757,35 @@ esp_err_t micro_net_ble_disconnect(void)
         return ESP_ERR_INVALID_STATE;
     }
     int rc = ble_gap_terminate(s_ble_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-    if (rc == 0) {
-        s_ble_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-        lock_info();
-        s_info.ble_connected = false;
-        s_info.ble_peer_str[0] = '\0';
-        unlock_info();
-        return ESP_OK;
+    s_ble_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    lock_info();
+    s_info.ble_connected = false;
+    s_info.ble_peer_str[0] = '\0';
+    unlock_info();
+    if (rc != 0) {
+        ble_advertise();
     }
-    return ESP_FAIL;
+    return ESP_OK;
+}
+
+esp_err_t micro_net_ble_send_media_key(uint8_t key_mask)
+{
+    if (s_ble_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_hid_report_handle == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(&key_mask, 1);
+    if (om == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    int rc = ble_gatts_notify_custom(s_ble_conn_handle, s_hid_report_handle, om);
+    if (rc != 0) {
+        return ESP_FAIL;
+    }
+    vTaskDelay(pdMS_TO_TICKS(30));
+    uint8_t zero = 0;
+    struct os_mbuf *om_rel = ble_hs_mbuf_from_flat(&zero, 1);
+    if (om_rel != NULL) {
+        (void)ble_gatts_notify_custom(s_ble_conn_handle, s_hid_report_handle, om_rel);
+    }
+    return ESP_OK;
 }

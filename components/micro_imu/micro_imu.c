@@ -19,6 +19,11 @@ static i2c_master_dev_handle_t s_imu_dev = NULL;
 
 esp_err_t micro_imu_init(void)
 {
+#if !MICRO_HAS_IMU
+    (void)TAG;
+    (void)s_imu_dev;
+    return ESP_ERR_NOT_SUPPORTED;
+#else
     if (s_imu_dev != NULL) {
         return ESP_OK;
     }
@@ -42,10 +47,15 @@ esp_err_t micro_imu_init(void)
 
     ESP_LOGI(TAG, "QMI8658C initialized (WHO_AM_I=0x%02X)", who_am_i);
     return ESP_OK;
+#endif
 }
 
 esp_err_t micro_imu_read(micro_imu_data_t *out)
 {
+#if !MICRO_HAS_IMU
+    (void)out;
+    return ESP_ERR_NOT_SUPPORTED;
+#else
     if (out == NULL || s_imu_dev == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -70,6 +80,7 @@ esp_err_t micro_imu_read(micro_imu_data_t *out)
     out->gyro_y_dps = gy * QMI8658_GYRO_SCALE_512;
     out->gyro_z_dps = gz * QMI8658_GYRO_SCALE_512;
     return ESP_OK;
+#endif
 }
 
 bool micro_imu_is_shaken(const micro_imu_data_t *data, float threshold_g)

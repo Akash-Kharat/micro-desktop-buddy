@@ -7,7 +7,7 @@ static const char *TAG = "micro_board";
 
 esp_err_t micro_board_init(void)
 {
-    /* Latch system power on (SYS_EN) so battery operation stays active */
+#if MICRO_PIN_PWR_SYS_EN >= 0
     gpio_config_t pwr_en_cfg = {
         .pin_bit_mask = (1ULL << MICRO_PIN_PWR_SYS_EN),
         .mode = GPIO_MODE_OUTPUT,
@@ -17,8 +17,9 @@ esp_err_t micro_board_init(void)
     };
     ESP_ERROR_CHECK(gpio_config(&pwr_en_cfg));
     ESP_ERROR_CHECK(gpio_set_level(MICRO_PIN_PWR_SYS_EN, 1));
+#endif
 
-    /* Keep passive buzzer pin low when idle to prevent LDO overheating */
+#if MICRO_HAS_BUZZER && (MICRO_PIN_BUZZER >= 0)
     gpio_config_t buzz_cfg = {
         .pin_bit_mask = (1ULL << MICRO_PIN_BUZZER),
         .mode = GPIO_MODE_OUTPUT,
@@ -28,8 +29,8 @@ esp_err_t micro_board_init(void)
     };
     ESP_ERROR_CHECK(gpio_config(&buzz_cfg));
     ESP_ERROR_CHECK(gpio_set_level(MICRO_PIN_BUZZER, 0));
+#endif
 
-    /* Initialize NVS */
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_LOGW(TAG, "Erasing NVS flash due to version/free-page mismatch");
@@ -38,6 +39,6 @@ esp_err_t micro_board_init(void)
     }
     ESP_ERROR_CHECK(ret);
 
-    ESP_LOGI(TAG, "Board initialized (ESP32-S3-Touch-LCD-1.69)");
+    ESP_LOGI(TAG, "Board initialized: %s", MICRO_BOARD_NAME);
     return ESP_OK;
 }

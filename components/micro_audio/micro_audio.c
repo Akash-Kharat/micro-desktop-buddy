@@ -21,6 +21,7 @@ esp_err_t micro_audio_init(void)
         return ESP_OK;
     }
 
+#if MICRO_HAS_BUZZER && (MICRO_PIN_BUZZER >= 0)
     ledc_timer_config_t timer_cfg = {
         .speed_mode = BUZZER_LEDC_MODE,
         .duty_resolution = BUZZER_LEDC_RES,
@@ -44,6 +45,10 @@ esp_err_t micro_audio_init(void)
 
     s_initialized = true;
     ESP_LOGI(TAG, "Passive buzzer initialized on GPIO%d", MICRO_PIN_BUZZER);
+#else
+    (void)TAG;
+    s_initialized = true;
+#endif
     return ESP_OK;
 }
 
@@ -62,7 +67,11 @@ bool micro_audio_is_enabled(void)
 
 esp_err_t micro_audio_stop(void)
 {
+#if MICRO_HAS_BUZZER && (MICRO_PIN_BUZZER >= 0)
     return ledc_stop(BUZZER_LEDC_MODE, BUZZER_LEDC_CHANNEL, 0);
+#else
+    return ESP_OK;
+#endif
 }
 
 esp_err_t micro_audio_play_tone(uint32_t freq_hz, uint32_t duration_ms)
@@ -70,6 +79,7 @@ esp_err_t micro_audio_play_tone(uint32_t freq_hz, uint32_t duration_ms)
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
+#if MICRO_HAS_BUZZER && (MICRO_PIN_BUZZER >= 0)
     if (!s_enabled || freq_hz == 0) {
         micro_audio_stop();
         vTaskDelay(pdMS_TO_TICKS(duration_ms));
@@ -81,6 +91,11 @@ esp_err_t micro_audio_play_tone(uint32_t freq_hz, uint32_t duration_ms)
     ESP_ERROR_CHECK(ledc_update_duty(BUZZER_LEDC_MODE, BUZZER_LEDC_CHANNEL));
     vTaskDelay(pdMS_TO_TICKS(duration_ms));
     return micro_audio_stop();
+#else
+    (void)freq_hz;
+    (void)duration_ms;
+    return ESP_OK;
+#endif
 }
 
 esp_err_t micro_audio_play_sfx(micro_sfx_t sfx)

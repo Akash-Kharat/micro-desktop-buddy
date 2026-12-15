@@ -2,12 +2,17 @@
 #include "micro_board.h"
 #include "micro_i2c.h"
 #include "esp_log.h"
+#include <time.h>
 
 static const char *TAG = "micro_rtc";
 static i2c_master_dev_handle_t s_rtc_dev = NULL;
 
 #define PCF85063_REG_CTRL1      0x00
+#if defined(CONFIG_MICRO_BOARD_M5_DIAL) || defined(CONFIG_MICRO_BOARD_SEEED_ROUND)
+#define PCF85063_REG_SECONDS    0x02
+#else
 #define PCF85063_REG_SECONDS    0x04
+#endif
 
 static uint8_t bcd_to_dec(uint8_t bcd)
 {
@@ -21,6 +26,13 @@ static uint8_t dec_to_bcd(uint8_t dec)
 
 esp_err_t micro_rtc_init(void)
 {
+#if !MICRO_HAS_RTC
+    (void)TAG;
+    (void)s_rtc_dev;
+    (void)bcd_to_dec;
+    (void)dec_to_bcd;
+    return ESP_OK;
+#else
     if (s_rtc_dev != NULL) {
         return ESP_OK;
     }
@@ -33,7 +45,7 @@ esp_err_t micro_rtc_init(void)
     uint8_t ctrl1 = 0;
     err = micro_i2c_read_byte(s_rtc_dev, PCF85063_REG_CTRL1, &ctrl1);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "PCF85063ATL not detected (%s)", esp_err_to_name(err));
+        ESP_LOGW(TAG, "RTC not detected (%s)", esp_err_to_name(err));
         return err;
     }
 
@@ -43,14 +55,23 @@ esp_err_t micro_rtc_init(void)
         ESP_ERROR_CHECK(micro_i2c_write_byte(s_rtc_dev, PCF85063_REG_CTRL1, ctrl1));
     }
 
-    ESP_LOGI(TAG, "PCF85063ATL initialized");
+    ESP_LOGI(TAG, "RTC initialized at 0x%02X", MICRO_I2C_ADDR_RTC);
     return ESP_OK;
+#endif
 }
 
 esp_err_t micro_rtc_get_time(struct tm *out)
 {
-    if (out == NULL || s_rtc_dev == NULL) {
+    if (out == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+#if !MICRO_HAS_RTC
+    time_t now = time(NULL);
+    localtime_r(&now, out);
+    return (out->tm_year >= (2024 - 1900)) ? ESP_OK : ESP_ERR_INVALID_STATE;
+#else
+    if (s_rtc_dev == NULL) {
+        return ESP_ERR_INVALID_STATE;
     }
 
     uint8_t buf[7] = {0};
@@ -67,12 +88,20 @@ esp_err_t micro_rtc_get_time(struct tm *out)
     out->tm_mon = bcd_to_dec(buf[5] & 0x1F) - 1;
     out->tm_year = bcd_to_dec(buf[6]) + 100;
     return ESP_OK;
+#endif
 }
 
 esp_err_t micro_rtc_set_time(const struct tm *in)
 {
-    if (in == NULL || s_rtc_dev == NULL) {
+    if (in == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+#if !MICRO_HAS_RTC
+    (void)in;
+    return ESP_OK;
+#else
+    if (s_rtc_dev == NULL) {
+        return ESP_ERR_INVALID_STATE;
     }
 
     uint8_t buf[7] = {
@@ -85,4 +114,5 @@ esp_err_t micro_rtc_set_time(const struct tm *in)
         dec_to_bcd((uint8_t)(in->tm_year - 100)),
     };
     return micro_i2c_write_reg(s_rtc_dev, PCF85063_REG_SECONDS, buf, sizeof(buf));
+#endif
 }

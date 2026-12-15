@@ -9,5 +9,6 @@ idf_component_register(
         lwip
         nvs_flash
         bt
+        micro_power
         micro_rtc
 )

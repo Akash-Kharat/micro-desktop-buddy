@@ -7,6 +7,11 @@ static bool s_spi_initialized = false;
 
 esp_err_t micro_spi_init(void)
 {
+#if MICRO_LCD_IS_8080
+    (void)TAG;
+    (void)s_spi_initialized;
+    return ESP_OK;
+#else
     if (s_spi_initialized) {
         return ESP_OK;
     }
@@ -29,4 +34,5 @@ esp_err_t micro_spi_init(void)
     s_spi_initialized = true;
     ESP_LOGI(TAG, "SPI bus initialized (SCK=%d, MOSI=%d)", MICRO_PIN_LCD_SCK, MICRO_PIN_LCD_MOSI);
     return ESP_OK;
+#endif
 }

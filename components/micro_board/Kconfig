@@ -1,0 +1,22 @@
+menu "MICRO Board Configuration"
+
+    choice MICRO_BOARD_SELECT
+        prompt "Target Hardware Board"
+        default MICRO_BOARD_WAVESHARE_169
+        help
+            Select the ESP32-S3 hardware board to build MICRO for.
+
+        config MICRO_BOARD_WAVESHARE_169
+            bool "Waveshare ESP32-S3-Touch-LCD-1.69 (240x280 ST7789 + IMU)"
+
+        config MICRO_BOARD_M5_DIAL
+            bool "M5Stack Dial v1.1 (240x240 Round GC9A01 + Rotary Encoder)"
+
+        config MICRO_BOARD_SEEED_ROUND
+            bool "Seeed Studio 1.28in Round Display + XIAO ESP32S3 (240x240 GC9A01)"
+
+        config MICRO_BOARD_WT32_SC01_PLUS
+            bool "WT32-SC01 Plus (320x480 ST7796 8080 Parallel)"
+    endchoice
+
+endmenu

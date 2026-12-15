@@ -14,7 +14,6 @@ extern "C" {
 typedef enum {
     MICRO_SCREEN_BUDDY = 0,
     MICRO_SCREEN_CLOCK,
-    MICRO_SCREEN_STATS,
     MICRO_SCREEN_GAME,
     MICRO_SCREEN_NET,
     MICRO_SCREEN_SETTINGS,
@@ -43,6 +42,25 @@ typedef struct {
     const char *banner_text;
     micro_game_phase_t game_phase;
     uint32_t last_reaction_ms;
+    bool alarm_ringing;
+    uint8_t play_mode;          /* 0=Duel, 1=Magic 8-Owl, 2=Focus */
+    const char *oracle_answer;
+    uint16_t focus_rem_sec;
+    bool focus_running;
+    bool tickle_anim;
+    /* Simon Says (play_mode == 3) */
+    uint8_t simon_state;        /* 0=Idle/Over, 1=Watch, 2=Your Turn */
+    uint8_t simon_level;
+    uint8_t simon_lit_pad;      /* 0..3 active pad, 255=none */
+    /* Lucky Owl High-Low (play_mode == 4) */
+    uint8_t hl_cur_num;         /* 1..9 */
+    uint8_t hl_streak;
+    int8_t hl_last_result;      /* 0=ready, 1=correct, -1=wrong */
+    /* 10s Tap Blitz (play_mode == 5) */
+    uint8_t blitz_state;        /* 0=Idle, 1=Running, 2=Done */
+    uint8_t blitz_rem_sec;
+    uint16_t blitz_score;
+    uint16_t blitz_best;
 } micro_ui_model_t;
 
 esp_err_t micro_ui_init(void);

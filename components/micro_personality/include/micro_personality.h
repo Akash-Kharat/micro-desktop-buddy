@@ -42,6 +42,9 @@ typedef struct {
     bool alarm_enabled;
     uint8_t alarm_hour;
     uint8_t alarm_min;
+    uint16_t xp;
+    uint16_t streak_days;
+    uint16_t last_checkin_yday;
 } micro_companion_memory_t;
 
 typedef struct {
@@ -51,6 +54,8 @@ typedef struct {
     uint8_t happiness;      /* 0..100 */
     uint8_t curiosity;      /* 0..100 */
     uint8_t attention;      /* 0..100 */
+    uint8_t hunger;         /* 0..100 */
+    uint8_t cookies_eaten;  /* 0..10 */
     uint32_t idle_sec;
     uint32_t mood_hold_sec;
     micro_companion_memory_t memory;
@@ -59,6 +64,9 @@ typedef struct {
 void micro_personality_init(micro_personality_state_t *state);
 void micro_personality_set_hour(micro_personality_state_t *state, int hour);
 void micro_personality_handle_event(micro_personality_state_t *state, const micro_event_t *event);
+void micro_personality_feed(micro_personality_state_t *state, uint8_t food_type);
+uint8_t micro_personality_get_stage(const micro_personality_state_t *state);
+const char *micro_personality_stage_name(uint8_t stage);
 const char *micro_mood_name(micro_mood_t mood);
 const char *micro_day_greeting(micro_day_period_t period);
 

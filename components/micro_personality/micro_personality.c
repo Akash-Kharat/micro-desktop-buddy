@@ -23,6 +23,8 @@ void micro_personality_init(micro_personality_state_t *state)
     state->happiness = 75;
     state->curiosity = 60;
     state->attention = 80;
+    state->hunger = 80;
+    state->cookies_eaten = 0;
     state->idle_sec = 0;
     state->mood_hold_sec = 0;
 
@@ -41,6 +43,9 @@ void micro_personality_init(micro_personality_state_t *state)
     state->memory.alarm_enabled = false;
     state->memory.alarm_hour = 7;
     state->memory.alarm_min = 30;
+    state->memory.xp = 0;
+    state->memory.streak_days = 0;
+    state->memory.last_checkin_yday = 0;
 }
 
 void micro_personality_set_hour(micro_personality_state_t *state, int hour)
@@ -69,6 +74,7 @@ void micro_personality_handle_event(micro_personality_state_t *state, const micr
     case MICRO_EVENT_TOUCH_TAP:
         state->idle_sec = 0;
         state->memory.total_taps++;
+        state->memory.xp += 2;
         state->attention = clamp_u8((int)state->attention + 12);
         if (state->mood == MICRO_MOOD_SLEEPY) {
             state->mood = MICRO_MOOD_SURPRISED;
@@ -88,6 +94,7 @@ void micro_personality_handle_event(micro_personality_state_t *state, const micr
     case MICRO_EVENT_TOUCH_DOUBLE_TAP:
         state->idle_sec = 0;
         state->memory.total_taps += 2;
+        state->memory.xp += 3;
         state->curiosity = clamp_u8((int)state->curiosity + 12);
         state->attention = clamp_u8((int)state->attention + 10);
         state->mood = MICRO_MOOD_CURIOUS;
@@ -96,6 +103,7 @@ void micro_personality_handle_event(micro_personality_state_t *state, const micr
 
     case MICRO_EVENT_TOUCH_LONG_PRESS:
         state->idle_sec = 0;
+        state->memory.xp += 5;
         state->happiness = clamp_u8((int)state->happiness + 15);
         state->attention = clamp_u8((int)state->attention + 15);
         state->mood = MICRO_MOOD_AFFECTIONATE;
@@ -153,20 +161,24 @@ void micro_personality_handle_event(micro_personality_state_t *state, const micr
 
     case MICRO_EVENT_TICK_1S: {
         state->idle_sec++;
-        uint32_t sleep_thresh = (state->day_period == MICRO_DAY_NIGHT) ? 20U : 45U;
+        /* Owls are drowsiness-prone in the morning and livelier at night */
+        uint32_t sleep_thresh = (state->day_period == MICRO_DAY_MORNING) ? 25U : 50U;
 
-        /* Gradual attention & happiness decay when ignored */
+        /* Gradual attention, happiness & hunger decay when ignored */
         if ((state->idle_sec % 15U) == 0U) {
             state->attention = clamp_u8((int)state->attention - 2);
             if (state->idle_sec >= 60U) {
                 state->happiness = clamp_u8((int)state->happiness - 2);
             }
         }
+        if ((state->idle_sec % 30U) == 0U) {
+            state->hunger = clamp_u8((int)state->hunger - 1);
+        }
 
         if (state->mood_hold_sec > 0) {
             state->mood_hold_sec--;
             if (state->mood_hold_sec == 0) {
-                if (state->happiness < 35) {
+                if (state->happiness < 35 || state->hunger < 25) {
                     state->mood = MICRO_MOOD_SAD;
                 } else if (state->energy < 25 || state->idle_sec >= sleep_thresh) {
                     state->mood = MICRO_MOOD_SLEEPY;
@@ -175,7 +187,7 @@ void micro_personality_handle_event(micro_personality_state_t *state, const micr
                 }
             }
         } else {
-            if (state->happiness < 35) {
+            if (state->happiness < 35 || state->hunger < 25) {
                 state->mood = MICRO_MOOD_SAD;
             } else if (state->idle_sec >= sleep_thresh || state->energy < 25) {
                 state->mood = MICRO_MOOD_SLEEPY;
@@ -193,6 +205,71 @@ void micro_personality_handle_event(micro_personality_state_t *state, const micr
 
     default:
         break;
+    }
+}
+
+void micro_personality_feed(micro_personality_state_t *state, uint8_t food_type)
+{
+    if (state == NULL) {
+        return;
+    }
+    state->idle_sec = 0;
+    if (food_type == 1U) {
+        state->hunger = clamp_u8((int)state->hunger + 35);
+        state->energy = clamp_u8((int)state->energy + 15);
+        state->memory.xp += 6;
+        state->cookies_eaten = 0;
+        state->mood = MICRO_MOOD_AFFECTIONATE;
+        state->mood_hold_sec = 5;
+    } else if (food_type == 2U) {
+        state->hunger = clamp_u8((int)state->hunger + 10);
+        state->happiness = clamp_u8((int)state->happiness + 18);
+        state->memory.xp += 4;
+        state->cookies_eaten++;
+        if (state->cookies_eaten >= 3U) {
+            state->mood = MICRO_MOOD_DIZZY;
+            state->mood_hold_sec = 6;
+            state->cookies_eaten = 0;
+        } else {
+            state->mood = MICRO_MOOD_HAPPY;
+            state->mood_hold_sec = 4;
+        }
+    } else {
+        state->hunger = clamp_u8((int)state->hunger + 20);
+        state->energy = clamp_u8((int)state->energy + 8);
+        state->memory.xp += 5;
+        state->cookies_eaten = 0;
+        state->mood = MICRO_MOOD_HAPPY;
+        state->mood_hold_sec = 4;
+    }
+}
+
+uint8_t micro_personality_get_stage(const micro_personality_state_t *state)
+{
+    if (state == NULL) {
+        return 0;
+    }
+    uint16_t xp = state->memory.xp;
+    if (xp >= 300U) {
+        return 3;
+    }
+    if (xp >= 150U) {
+        return 2;
+    }
+    if (xp >= 50U) {
+        return 1;
+    }
+    return 0;
+}
+
+const char *micro_personality_stage_name(uint8_t stage)
+{
+    switch (stage) {
+    case 1:  return "OWL";
+    case 2:  return "SCHOLAR";
+    case 3:  return "MASTER";
+    case 0:
+    default: return "OWLET";
     }
 }
 

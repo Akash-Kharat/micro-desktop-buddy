@@ -16,11 +16,14 @@ static adc_cali_handle_t s_cali_handle = NULL;
 
 esp_err_t micro_power_init(void)
 {
+#if MICRO_PIN_PWR_SYS_OUT >= 0
+    ESP_ERROR_CHECK(micro_gpio_config_input(MICRO_PIN_PWR_SYS_OUT, true, false));
+#endif
+
+#if MICRO_HAS_BAT_ADC
     if (s_adc_handle != NULL) {
         return ESP_OK;
     }
-
-    ESP_ERROR_CHECK(micro_gpio_config_input(MICRO_PIN_PWR_SYS_OUT, true, false));
 
     adc_oneshot_unit_init_cfg_t unit_cfg = {
         .unit_id = ADC_UNIT_1,
@@ -43,6 +46,10 @@ esp_err_t micro_power_init(void)
         ESP_LOGW(TAG, "ADC calibration unavailable, using raw estimation");
         s_cali_handle = NULL;
     }
+#else
+    (void)s_adc_handle;
+    (void)s_cali_handle;
+#endif
 
     ESP_LOGI(TAG, "Power management initialized");
     return ESP_OK;
@@ -50,8 +57,15 @@ esp_err_t micro_power_init(void)
 
 esp_err_t micro_power_read_battery_mv(int *out_mv)
 {
-    if (out_mv == NULL || s_adc_handle == NULL) {
+    if (out_mv == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+#if !MICRO_HAS_BAT_ADC
+    *out_mv = 5000;
+    return ESP_OK;
+#else
+    if (s_adc_handle == NULL) {
+        return ESP_ERR_INVALID_STATE;
     }
 
     int raw = 0;
@@ -69,6 +83,7 @@ esp_err_t micro_power_read_battery_mv(int *out_mv)
 
     *out_mv = (int)((float)pin_mv * MICRO_BAT_DIVIDER_RATIO);
     return ESP_OK;
+#endif
 }
 
 uint8_t micro_power_mv_to_percent(int mv)
@@ -84,11 +99,17 @@ uint8_t micro_power_mv_to_percent(int mv)
 
 bool micro_power_is_button_pressed(void)
 {
+#if MICRO_PIN_PWR_SYS_OUT >= 0
     return micro_gpio_get(MICRO_PIN_PWR_SYS_OUT) == 0;
+#else
+    return false;
+#endif
 }
 
 void micro_power_off(void)
 {
+#if MICRO_PIN_PWR_SYS_EN >= 0
     ESP_LOGI(TAG, "Powering off (SYS_EN -> 0)");
     micro_gpio_set(MICRO_PIN_PWR_SYS_EN, 0);
+#endif
 }
