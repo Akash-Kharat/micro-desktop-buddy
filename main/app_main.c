@@ -25,6 +25,10 @@
 #include "micro_ui.h"
 
 static const char *TAG = "app_main";
+
+/* Taps closer together than this chain into a tickle (3+ taps). A double-tap waits this
+ * long before feeding, in case it is the start of a tickle. */
+#define TICKLE_WINDOW_MS 900
 static const char *NVS_NAMESPACE = "micro_mem";
 static const char *NVS_KEY_MEMORY = "companion";
 
@@ -143,6 +147,7 @@ static void input_poll_task(void *arg)
     (void)arg;
     uint32_t tick_ms = 0;
     uint32_t sub_ms = 0;
+    uint32_t touch_sub_ms = 0;
     uint32_t pwr_held_ms = 0;
     micro_touch_gesture_t last_gesture = MICRO_GESTURE_NONE;
     micro_orientation_t last_orient = MICRO_ORIENT_UPRIGHT;
@@ -178,14 +183,16 @@ static void input_poll_task(void *arg)
 #endif
 
         sub_ms += 10;
-        if (sub_ms < 50) {
-            vTaskDelay(pdMS_TO_TICKS(10));
-            continue;
-        }
-        sub_ms = 0;
+        touch_sub_ms += 10;
 
+        /* Touch is sampled every 20 ms so the driver's debounce stays quick. */
         micro_touch_point_t tp = {0};
-        if (micro_touch_read(&tp) == ESP_OK && tp.gesture != MICRO_GESTURE_NONE && tp.gesture != last_gesture) {
+        bool touch_sampled = false;
+        if (touch_sub_ms >= 20) {
+            touch_sub_ms = 0;
+            touch_sampled = true;
+        }
+        if (touch_sampled && micro_touch_read(&tp) == ESP_OK && tp.gesture != MICRO_GESTURE_NONE && tp.gesture != last_gesture) {
             int32_t mx = 0;
             int32_t my = 0;
             uint8_t rot = micro_display_get_rotation();
@@ -217,7 +224,15 @@ static void input_poll_task(void *arg)
                 break;
             }
         }
-        last_gesture = tp.gesture;
+        if (touch_sampled) {
+            last_gesture = tp.gesture;
+        }
+
+        if (sub_ms < 50) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        sub_ms = 0;
 
         if (motion_cooldown_ms > 0) {
             motion_cooldown_ms -= 50;
@@ -284,7 +299,10 @@ void app_main(void)
     micro_personality_state_t buddy;
     micro_personality_init(&buddy);
     memory_load(&buddy.memory);
-    buddy.memory.face_style = 0; /* Fixed to Owl */
+    /* Characters: 0 = Owl, 3 = Neko (swipe up/down on the buddy screen to switch). */
+    if (buddy.memory.face_style != 0 && buddy.memory.face_style != 3) {
+        buddy.memory.face_style = 0;
+    }
 
     micro_audio_set_enabled(buddy.memory.sound_enabled);
     micro_display_set_rotation(buddy.memory.rotation);
@@ -313,8 +331,10 @@ void app_main(void)
 
     int64_t last_tap_ms = 0;
     uint8_t rapid_taps = 0;
+    int64_t feed_due_ms = 0;   /* 0 = no feeding pending */
     uint8_t next_food = 0;
     bool tickle_anim = false;
+    bool walk_anim = false;
 
     uint8_t play_mode = 0; /* 0=Reaction Duel, 1=Magic 8-Owl, 2=Focus, 3=Simon, 4=HighLow, 5=Blitz */
     const char *oracle_answer = NULL;
@@ -464,6 +484,14 @@ void app_main(void)
                     screen = (micro_screen_t)((screen + MICRO_SCREEN_COUNT - 1) % MICRO_SCREEN_COUNT);
                     swipe_right = true;
                     micro_audio_play_sfx(MICRO_SFX_BOOP);
+                } else if (screen == MICRO_SCREEN_BUDDY &&
+                           (evt.type == MICRO_EVENT_TOUCH_SWIPE_UP || evt.type == MICRO_EVENT_TOUCH_SWIPE_DOWN)) {
+                    buddy.memory.face_style = (buddy.memory.face_style == 3) ? 0 : 3;
+                    custom_banner = (buddy.memory.face_style == 3) ? "NYA~ NEKO IS HERE!" : "HOO! OWL IS BACK!";
+                    banner_sec = 3;
+                    mem_dirty = false;
+                    memory_save(&buddy.memory);
+                    micro_audio_play_sfx(MICRO_SFX_CHIRP);
                 } else if (evt.type == MICRO_EVENT_PWR_SHORT_PRESS) {
                     uint8_t next_b = (buddy.memory.brightness >= 100) ? 20 : (uint8_t)(buddy.memory.brightness + 30);
                     if (next_b > 100) {
@@ -501,6 +529,12 @@ void app_main(void)
                     }
                     if (!focus_running && !alarm_ringing) {
                         screen_idle_sec++;
+                        /* Left alone but awake: the pet takes a little stroll every 15 s. */
+                        if (screen == MICRO_SCREEN_BUDDY && buddy.mood == MICRO_MOOD_IDLE &&
+                            !screen_dimmed && !screen_asleep && (screen_idle_sec % 15U) == 8U) {
+                            ESP_LOGI(TAG, "WALK");
+                            walk_anim = true;
+                        }
                         if (screen_idle_sec == 45U && !screen_dimmed && !screen_asleep) {
                             micro_display_set_backlight(15);
                             screen_dimmed = true;
@@ -796,40 +830,32 @@ void app_main(void)
                         memory_save(&buddy.memory);
                     }
                 } else if (screen == MICRO_SCREEN_BUDDY && is_char_input) {
-                    if (evt.type == MICRO_EVENT_TOUCH_TAP) {
+                    if (evt.type == MICRO_EVENT_TOUCH_TAP || evt.type == MICRO_EVENT_TOUCH_DOUBLE_TAP) {
+                        /* Fast taps tickle. A double-tap counts as 2 taps, and only feeds
+                         * once no more taps follow (see feed_due_ms below). */
                         int64_t now_ms = esp_timer_get_time() / 1000;
-                        if ((now_ms - last_tap_ms) <= 700) {
-                            rapid_taps++;
+                        uint8_t n = (evt.type == MICRO_EVENT_TOUCH_DOUBLE_TAP) ? 2U : 1U;
+                        if ((now_ms - last_tap_ms) <= TICKLE_WINDOW_MS) {
+                            rapid_taps = (uint8_t)(rapid_taps + n);
                         } else {
-                            rapid_taps = 1;
+                            rapid_taps = n;
                         }
                         last_tap_ms = now_ms;
                         if (rapid_taps >= 3) {
                             rapid_taps = 0;
+                            feed_due_ms = 0;   /* it was a tickle, not a feeding */
+                            ESP_LOGI(TAG, "TICKLE");
                             tickle_anim = true;
                             custom_banner = "HEHE! TICKLISH! (+3 XP)";
                             banner_sec = 3;
                             buddy.memory.xp += 3;
                             mem_dirty = true;
                             micro_audio_play_sfx(MICRO_SFX_HAPPY);
+                        } else if (n == 2U) {
+                            feed_due_ms = now_ms + TICKLE_WINDOW_MS;
                         } else {
                             play_mood_sfx(buddy.mood);
                         }
-                    } else if (evt.type == MICRO_EVENT_TOUCH_DOUBLE_TAP) {
-                        micro_personality_feed(&buddy, next_food);
-                        if (buddy.mood == MICRO_MOOD_DIZZY) {
-                            custom_banner = "SUGAR RUSH! DIZZY!";
-                        } else if (next_food == 1U) {
-                            custom_banner = "DELICIOUS FISH (+6 XP)";
-                        } else if (next_food == 2U) {
-                            custom_banner = "CRUNCH! COOKIE (+4 XP)";
-                        } else {
-                            custom_banner = "YUM! BERRY (+5 XP)";
-                        }
-                        next_food = (uint8_t)((next_food + 1U) % 3U);
-                        banner_sec = 3;
-                        mem_dirty = true;
-                        micro_audio_play_sfx(MICRO_SFX_CHIRP);
                     } else if (evt.type == MICRO_EVENT_TOUCH_LONG_PRESS) {
                         custom_banner = "COZY HUG <3 (+5 XP)";
                         banner_sec = 3;
@@ -840,6 +866,27 @@ void app_main(void)
                     }
                 }
             }
+        }
+
+        /* A double-tap feeds only after the tickle window passes with no more taps. */
+        if (feed_due_ms != 0 && (esp_timer_get_time() / 1000) >= feed_due_ms) {
+            feed_due_ms = 0;
+            rapid_taps = 0;
+            ESP_LOGI(TAG, "FEED (food %u)", (unsigned)next_food);
+            micro_personality_feed(&buddy, next_food);
+            if (buddy.mood == MICRO_MOOD_DIZZY) {
+                custom_banner = "SUGAR RUSH! DIZZY!";
+            } else if (next_food == 1U) {
+                custom_banner = "DELICIOUS FISH (+6 XP)";
+            } else if (next_food == 2U) {
+                custom_banner = "CRUNCH! COOKIE (+4 XP)";
+            } else {
+                custom_banner = "YUM! BERRY (+5 XP)";
+            }
+            next_food = (uint8_t)((next_food + 1U) % 3U);
+            banner_sec = 3;
+            mem_dirty = true;
+            micro_audio_play_sfx(MICRO_SFX_CHIRP);
         }
 
         int8_t gaze_x = 0;
@@ -873,6 +920,7 @@ void app_main(void)
             .focus_rem_sec = focus_rem_sec,
             .focus_running = focus_running,
             .tickle_anim = tickle_anim,
+            .walk_anim = walk_anim,
             .simon_state = simon_state,
             .simon_level = simon_len,
             .simon_lit_pad = simon_lit_pad,
@@ -886,5 +934,6 @@ void app_main(void)
         };
         micro_ui_render(&ui_model);
         tickle_anim = false;
+        walk_anim = false;
     }
 }

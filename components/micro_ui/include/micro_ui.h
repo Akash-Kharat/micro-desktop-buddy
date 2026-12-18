@@ -48,6 +48,7 @@ typedef struct {
     uint16_t focus_rem_sec;
     bool focus_running;
     bool tickle_anim;
+    bool walk_anim;             /* one-shot: stroll left and right */
     /* Simon Says (play_mode == 3) */
     uint8_t simon_state;        /* 0=Idle/Over, 1=Watch, 2=Your Turn */
     uint8_t simon_level;

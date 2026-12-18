@@ -31,3 +31,6 @@ CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_FONT_MONTSERRAT_40=y
 
 
+
+# LVGL heap lives in PSRAM (components/micro_ui/lv_mem_psram.c)
+CONFIG_LV_USE_CUSTOM_MALLOC=y
