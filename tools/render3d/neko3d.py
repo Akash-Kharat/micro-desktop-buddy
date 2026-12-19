@@ -165,10 +165,14 @@ class Pose:
     tail: swish along the ground (deg); puff: bristled tail
     crouch: 0 sitting .. 1 lying loaf; paw: 0..1 raises the left front paw
     head_yaw / tilt / pitch: head turn, tilt and nod (deg); breath: -1..1 chest rise
+    ear_flick: -1..1 flicks the left (<0) or right (>0) ear back; groom: 0..1 brings the left paw
+    to the mouth; yawn: 0..1 opens the mouth wide (mouths "lick" and "yawn")
     """
 
     def __init__(self, eyes="open", mouth="none", ears="up", tail=0.0, puff=False, blush=0.0, tear=False,
-                 tilt=0.0, head_yaw=0.0, pitch=0.0, crouch=0.0, paw=0.0, breath=0.0):
+                 tilt=0.0, head_yaw=0.0, pitch=0.0, crouch=0.0, paw=0.0, breath=0.0, ear_flick=0.0,
+                 groom=0.0, yawn=0.0):
+        self.ear_flick, self.groom, self.yawn = ear_flick, groom, yawn
         self.eyes, self.mouth, self.ears = eyes, mouth, ears
         self.tail, self.puff, self.blush, self.tear = tail, puff, blush, tear
         self.tilt, self.head_yaw, self.pitch = tilt, head_yaw, pitch
@@ -229,7 +233,12 @@ def ear_tips():
     tips = {"up": ((-0.34, 0.95, 0.00), (0.34, 0.95, 0.00)), "perk": ((-0.30, 1.00, 0.04), (0.30, 1.00, 0.04)),
             "droop": ((-0.52, 0.74, -0.02), (0.52, 0.74, -0.02)), "back": ((-0.46, 0.80, -0.16), (0.46, 0.80, -0.16)),
             "curious": ((-0.34, 0.96, 0.00), (0.50, 0.76, -0.02))}[POSE.ears]
-    return tips
+    tips = [np.array(t, dtype=np.float64) for t in tips]
+    back = (np.array([-0.46, 0.82, -0.18]), np.array([0.46, 0.82, -0.18]))
+    side = 0 if POSE.ear_flick < 0 else 1
+    k = abs(POSE.ear_flick)
+    tips[side] = tips[side] * (1 - k) + back[side] * k
+    return tuple(tuple(t) for t in tips)
 
 
 def scene(p, want_mat=False):
@@ -266,6 +275,8 @@ def scene(p, want_mat=False):
         foot = np.array([sx * 0.12, GROUND + 0.04, 0.24])
         if sx < 0 and POSE.paw > 0:
             foot = foot * (1 - POSE.paw) + np.array([-0.20, -0.34 - dy, 0.42]) * POSE.paw
+        if sx < 0 and POSE.groom > 0:
+            foot = foot * (1 - POSE.groom) + np.array([-0.06, 0.12, 0.40]) * POSE.groom
         leg = sd_round_cone(p, top, tuple(foot), 0.078, 0.064)
         paw = sd_ellipsoid(p, tuple(foot + np.array([0, -0.015, 0.04])), (0.075, 0.045, 0.09))
         bpaw = sd_ellipsoid(p, (sx * 0.29, GROUND + 0.02, 0.16), (0.075, 0.045, 0.12))
@@ -388,6 +399,18 @@ def face_decals(h, mat, col):
     col[m & (np.abs(x) < 0.005) & (y < 0.29) & (y > my)] = INK_C * 1.5
     if POSE.mouth in ("w", "none"):
         col[m & (_arc(x, y, -0.026, my, 0.026, 0.007, False) | _arc(x, y, 0.026, my, 0.026, 0.007, False))] = INK_C
+    elif POSE.mouth == "lick":
+        col[m & (_arc(x, y, -0.026, my, 0.026, 0.007, False) | _arc(x, y, 0.026, my, 0.026, 0.007, False))] = INK_C
+        col[m & (((x / 0.022) ** 2 + ((y - my + 0.028) / 0.022) ** 2) < 1)] = TONGUE_C
+    elif POSE.mouth == "yawn":
+        k = POSE.yawn
+        cy = my - 0.055 * k
+        inside = ((x / (0.03 + 0.03 * k)) ** 2 + ((y - cy) / (0.02 + 0.06 * k)) ** 2) < 1
+        col[m & inside] = MOUTH_C
+        col[m & inside & (((x / (0.02 + 0.02 * k)) ** 2 + ((y - cy + 0.045 * k) / (0.03 * k + 0.005)) ** 2) < 1)] = TONGUE_C
+        top = cy + 0.02 + 0.06 * k
+        for fx in (-0.022 - 0.012 * k, 0.022 + 0.012 * k):
+            col[m & inside & (((x - fx) ** 2 + (y - top + 0.016) ** 2) < 0.009 ** 2)] = WHITE_C
     elif POSE.mouth == "smile":
         inside = (y < my) & (((x / 0.07) ** 2 + ((y - my) / 0.062) ** 2) < 1)
         col[m & inside] = MOUTH_C
@@ -605,6 +628,18 @@ ANIMS = [
                                        breath=S(a), tail=3 * S(a)))),
     ("SAD", cycle(4, lambda a: dict(eyes="sad", mouth="frown", ears="back", crouch=0.35, pitch=8,
                                     tear=True, breath=S(a), tilt=-2 + S(a)))),
+    # Spontaneous one-shot actions, mixed in at random by the firmware
+    ("EARFLICK", [dict(ear_flick=0.6), dict(ear_flick=1.0), dict(ear_flick=-0.6), dict(ear_flick=-1.0)]),
+    ("LOOKUP", [dict(pitch=-6, ears="perk"), dict(pitch=-14, ears="perk", head_yaw=4),
+                dict(pitch=-14, ears="perk", head_yaw=10, tilt=4)]),
+    ("GROOM", [dict(groom=0.5, eyes="half", pitch=4), dict(groom=1.0, eyes="closed", mouth="lick", pitch=8),
+               dict(groom=1.0, eyes="closed", mouth="lick", pitch=12, tilt=-5),
+               dict(groom=0.9, eyes="closed", pitch=7, tilt=4)]),
+    ("YAWN", [dict(yawn=0.35, mouth="yawn", eyes="half", pitch=-4),
+              dict(yawn=0.75, mouth="yawn", eyes="closed", ears="back", pitch=-8),
+              dict(yawn=1.0, mouth="yawn", eyes="closed", ears="back", pitch=-10),
+              dict(yawn=0.5, mouth="yawn", eyes="half", pitch=-5)]),
+    ("FLICK", [dict(tail=22), dict(tail=34, breath=0.5), dict(tail=18), dict(tail=-8)]),
 ]
 
 
@@ -621,11 +656,12 @@ def main():
 
     frames, groups, idx = [], [], 0
     for name, seq in ANIMS:
-        if args.only and name not in args.only.split(","):
-            continue
         if args.first:
             seq = seq[:1]
         groups.append((name, idx, len(seq)))
+        if args.only and name not in args.only.split(","):
+            idx += len(seq)      # keep numbering stable: frames of skipped groups already exist
+            continue
         for kw in seq:
             set_pose(Pose(**kw))
             img = render(args.width, args.height)

@@ -3,7 +3,6 @@
 #include <time.h>
 
 #include "esp_log.h"
-#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -299,10 +298,7 @@ void app_main(void)
     micro_personality_state_t buddy;
     micro_personality_init(&buddy);
     memory_load(&buddy.memory);
-    /* Characters: 0 = Owl, 3 = Neko, 1 = Neko 3D (swipe up/down on the buddy screen to switch). */
-    if (buddy.memory.face_style != 0 && buddy.memory.face_style != 3 && buddy.memory.face_style != 1) {
-        buddy.memory.face_style = 0;
-    }
+    buddy.memory.face_style = 1;   /* Neko 3D is the only character */
 
     micro_audio_set_enabled(buddy.memory.sound_enabled);
     micro_display_set_rotation(buddy.memory.rotation);
@@ -313,7 +309,6 @@ void app_main(void)
 
     micro_screen_t screen = MICRO_SCREEN_BUDDY;
     bool swipe_right = false;
-    uint32_t frame = 0;
     uint32_t banner_sec = 4;
     const char *custom_banner = NULL;
     int last_alarm_min = -1;
@@ -333,42 +328,7 @@ void app_main(void)
     uint8_t rapid_taps = 0;
     int64_t feed_due_ms = 0;   /* 0 = no feeding pending */
     uint8_t next_food = 0;
-    bool tickle_anim = false;
-    bool walk_anim = false;
-
-    uint8_t play_mode = 0; /* 0=Reaction Duel, 1=Magic 8-Owl, 2=Focus, 3=Simon, 4=HighLow, 5=Blitz */
-    const char *oracle_answer = NULL;
-    uint16_t focus_rem_sec = 25U * 60U;
-    bool focus_running = false;
-
-    uint8_t simon_seq[16] = {0};
-    uint8_t simon_len = 0;
-    uint8_t simon_show_idx = 0;
-    uint8_t simon_user_idx = 0;
-    uint8_t simon_state = 0; /* 0=Idle, 1=Showing, 2=Input */
-    uint8_t simon_lit_pad = 255;
-    int64_t simon_next_step_us = 0;
-    static const uint32_t simon_freqs[4] = {440, 554, 659, 880};
-
-    uint8_t hl_cur_num = 5;
-    uint8_t hl_streak = 0;
-    int8_t hl_last_result = 0;
-
-    uint8_t blitz_state = 0; /* 0=Idle, 1=Running, 2=Done */
-    uint8_t blitz_rem_sec = 10;
-    uint8_t blitz_cooldown_sec = 0;
-    uint16_t blitz_score = 0;
-    uint16_t blitz_best = 0;
-
-    micro_game_phase_t game_phase = MICRO_GAME_IDLE;
-    int64_t game_wait_until_us = 0;
-    int64_t game_go_us = 0;
-    uint32_t last_reaction_ms = 0;
-
-    static const char *const oracle_answers[8] = {
-        "HOO-YES!", "DEFINITELY", "ASK AGAIN", "PROBABLE",
-        "HOO-NO!", "DOUBTFUL", "NAP FIRST", "TRUST GUT"
-    };
+    micro_pet_react_t pet_react = MICRO_PET_REACT_NONE;
 
     while (1) {
         struct tm now = {0};
@@ -412,28 +372,6 @@ void app_main(void)
             micro_events_post(MICRO_EVENT_BATTERY_LOW, bat_pct, 0);
         } else if (!low_bat) {
             low_bat_warned = false;
-        }
-
-        if (play_mode == 0 && game_phase == MICRO_GAME_WAITING && esp_timer_get_time() >= game_wait_until_us) {
-            game_phase = MICRO_GAME_GO;
-            game_go_us = esp_timer_get_time();
-            micro_audio_play_sfx(MICRO_SFX_SURPRISED);
-        }
-
-        if (screen == MICRO_SCREEN_GAME && play_mode == 3 && simon_state == 1 && esp_timer_get_time() >= simon_next_step_us) {
-            if (simon_lit_pad != 255U) {
-                simon_lit_pad = 255U;
-                simon_next_step_us = esp_timer_get_time() + 180000;
-                if (simon_show_idx >= simon_len) {
-                    simon_state = 2;
-                    simon_user_idx = 0;
-                }
-            } else if (simon_show_idx < simon_len) {
-                simon_lit_pad = simon_seq[simon_show_idx];
-                micro_audio_play_tone(simon_freqs[simon_lit_pad], 110);
-                simon_show_idx++;
-                simon_next_step_us = esp_timer_get_time() + 340000;
-            }
         }
 
         micro_event_t evt;
@@ -484,24 +422,6 @@ void app_main(void)
                     screen = (micro_screen_t)((screen + MICRO_SCREEN_COUNT - 1) % MICRO_SCREEN_COUNT);
                     swipe_right = true;
                     micro_audio_play_sfx(MICRO_SFX_BOOP);
-                } else if (screen == MICRO_SCREEN_BUDDY &&
-                           (evt.type == MICRO_EVENT_TOUCH_SWIPE_UP || evt.type == MICRO_EVENT_TOUCH_SWIPE_DOWN)) {
-                    /* Cycle Owl -> Neko -> Neko 3D (up) or the reverse (down). */
-                    static const uint8_t order[3] = {0, 3, 1};
-                    static const char *const hello[3] = {"HOO! OWL IS BACK!", "NYA~ NEKO IS HERE!", "WHOA! NEKO 3D!"};
-                    int cur = 0;
-                    for (int k = 0; k < 3; k++) {
-                        if (order[k] == buddy.memory.face_style) {
-                            cur = k;
-                        }
-                    }
-                    cur = (evt.type == MICRO_EVENT_TOUCH_SWIPE_UP) ? (cur + 1) % 3 : (cur + 2) % 3;
-                    buddy.memory.face_style = order[cur];
-                    custom_banner = hello[cur];
-                    banner_sec = 3;
-                    mem_dirty = false;
-                    memory_save(&buddy.memory);
-                    micro_audio_play_sfx(MICRO_SFX_CHIRP);
                 } else if (evt.type == MICRO_EVENT_PWR_SHORT_PRESS) {
                     uint8_t next_b = (buddy.memory.brightness >= 100) ? 20 : (uint8_t)(buddy.memory.brightness + 30);
                     if (next_b > 100) {
@@ -537,14 +457,8 @@ void app_main(void)
                             micro_audio_play_sfx(MICRO_SFX_ALARM);
                         }
                     }
-                    if (!focus_running && !alarm_ringing) {
+                    if (!alarm_ringing) {
                         screen_idle_sec++;
-                        /* Left alone but awake: the pet takes a little stroll every 15 s. */
-                        if (screen == MICRO_SCREEN_BUDDY && buddy.mood == MICRO_MOOD_IDLE &&
-                            !screen_dimmed && !screen_asleep && (screen_idle_sec % 15U) == 8U) {
-                            ESP_LOGI(TAG, "WALK");
-                            walk_anim = true;
-                        }
                         if (screen_idle_sec == 45U && !screen_dimmed && !screen_asleep) {
                             micro_display_set_backlight(15);
                             screen_dimmed = true;
@@ -554,45 +468,6 @@ void app_main(void)
                         }
                     } else {
                         screen_idle_sec = 0;
-                    }
-                    if (focus_running && focus_rem_sec > 0U) {
-                        focus_rem_sec--;
-                        if (focus_rem_sec == 0U) {
-                            focus_running = false;
-                            focus_rem_sec = 25U * 60U;
-                            buddy.memory.xp += 25;
-                            mem_dirty = true;
-                            screen = MICRO_SCREEN_BUDDY;
-                            custom_banner = "FOCUS COMPLETE! +25 XP";
-                            banner_sec = 6;
-                            micro_audio_play_sfx(MICRO_SFX_HAPPY);
-                        }
-                    }
-                    if (simon_state == 2) {
-                        simon_lit_pad = 255U;
-                    }
-                    if (blitz_state == 1) {
-                        if (blitz_rem_sec > 0U) {
-                            blitz_rem_sec--;
-                        }
-                        if (blitz_rem_sec == 0U) {
-                            blitz_state = 2;
-                            blitz_cooldown_sec = 2;
-                            if (blitz_score > blitz_best) {
-                                blitz_best = blitz_score;
-                            }
-                            buddy.memory.xp += 10;
-                            buddy.memory.games_played++;
-                            buddy.memory.games_won++;
-                            mem_dirty = true;
-                            micro_audio_play_sfx(MICRO_SFX_HAPPY);
-                        }
-                    } else if (blitz_state == 2) {
-                        if (blitz_cooldown_sec > 0U) {
-                            blitz_cooldown_sec--;
-                        } else {
-                            blitz_state = 0;
-                        }
                     }
                     hydration_sec++;
                     if (hydration_sec >= 2700U) {
@@ -671,118 +546,6 @@ void app_main(void)
                         mem_dirty = false;
                         memory_save(&buddy.memory);
                     }
-                } else if (screen == MICRO_SCREEN_GAME) {
-                    if (evt.type == MICRO_EVENT_TOUCH_DOUBLE_TAP ||
-                        (evt.type == MICRO_EVENT_TOUCH_TAP && evt.param2 < 56)) {
-                        play_mode = (uint8_t)((play_mode + 1U) % 6U);
-                        game_phase = MICRO_GAME_IDLE;
-                        simon_state = 0;
-                        simon_lit_pad = 255U;
-                        blitz_state = 0;
-                        micro_audio_play_sfx(MICRO_SFX_BOOP);
-                    } else if (play_mode == 1 && (evt.type == MICRO_EVENT_TOUCH_TAP || evt.type == MICRO_EVENT_IMU_SHAKE)) {
-                        oracle_answer = oracle_answers[esp_random() % 8U];
-                        buddy.memory.xp += 4;
-                        mem_dirty = true;
-                        micro_audio_play_sfx(MICRO_SFX_CURIOUS);
-                    } else if (play_mode == 2 && evt.type == MICRO_EVENT_TOUCH_TAP) {
-                        focus_running = !focus_running;
-                        micro_audio_play_sfx(MICRO_SFX_BOOP);
-                    } else if (play_mode == 2 && evt.type == MICRO_EVENT_TOUCH_LONG_PRESS) {
-                        focus_running = false;
-                        focus_rem_sec = 25U * 60U;
-                        micro_audio_play_sfx(MICRO_SFX_CHIRP);
-                    } else if (play_mode == 3 && evt.type == MICRO_EVENT_TOUCH_TAP) {
-                        if (simon_state == 0) {
-                            simon_len = 1;
-                            simon_seq[0] = (uint8_t)(esp_random() % 4U);
-                            simon_show_idx = 0;
-                            simon_state = 1;
-                            simon_lit_pad = 255U;
-                            simon_next_step_us = esp_timer_get_time() + 300000;
-                            micro_audio_play_sfx(MICRO_SFX_BOOP);
-                        } else if (simon_state == 2) {
-                            uint8_t pad = (uint8_t)(((evt.param2 >= (micro_display_get_height() / 2)) ? 2 : 0) +
-                                                    ((evt.param1 >= (micro_display_get_width() / 2)) ? 1 : 0));
-                            simon_lit_pad = pad;
-                            micro_audio_play_tone(simon_freqs[pad], 90);
-                            if (pad == simon_seq[simon_user_idx]) {
-                                simon_user_idx++;
-                                if (simon_user_idx >= simon_len) {
-                                    buddy.memory.xp += 6;
-                                    buddy.memory.games_won++;
-                                    mem_dirty = true;
-                                    if (simon_len < 16U) {
-                                        simon_seq[simon_len] = (uint8_t)(esp_random() % 4U);
-                                        simon_len++;
-                                    }
-                                    simon_show_idx = 0;
-                                    simon_state = 1;
-                                    simon_next_step_us = esp_timer_get_time() + 450000;
-                                }
-                            } else {
-                                simon_state = 0;
-                                simon_lit_pad = 255U;
-                                buddy.memory.games_played++;
-                                mem_dirty = true;
-                                micro_audio_play_sfx(MICRO_SFX_SAD);
-                            }
-                        }
-                    } else if (play_mode == 4 && evt.type == MICRO_EVENT_TOUCH_TAP) {
-                        bool guess_high = (evt.param1 >= (micro_display_get_width() / 2));
-                        uint8_t next_n = (uint8_t)(1U + (esp_random() % 9U));
-                        if (next_n == hl_cur_num) {
-                            next_n = (uint8_t)((next_n % 9U) + 1U);
-                        }
-                        bool win = (guess_high && next_n > hl_cur_num) || (!guess_high && next_n < hl_cur_num);
-                        hl_cur_num = next_n;
-                        if (win) {
-                            hl_streak++;
-                            hl_last_result = 1;
-                            buddy.memory.xp += 4;
-                            buddy.memory.games_won++;
-                            mem_dirty = true;
-                            micro_audio_play_sfx(MICRO_SFX_CHIRP);
-                        } else {
-                            hl_streak = 0;
-                            hl_last_result = -1;
-                            buddy.memory.games_played++;
-                            mem_dirty = true;
-                            micro_audio_play_sfx(MICRO_SFX_SAD);
-                        }
-                    } else if (play_mode == 5 && (evt.type == MICRO_EVENT_TOUCH_TAP || evt.type == MICRO_EVENT_IMU_SHAKE)) {
-                        if (blitz_state == 0) {
-                            blitz_state = 1;
-                            blitz_rem_sec = 10;
-                            blitz_score = 1;
-                            micro_audio_play_sfx(MICRO_SFX_BOOP);
-                        } else if (blitz_state == 1) {
-                            blitz_score += (evt.type == MICRO_EVENT_IMU_SHAKE) ? 3U : 1U;
-                            micro_audio_play_tone(500U + (blitz_score % 15U) * 35U, 25);
-                        }
-                    } else if (play_mode == 0 && evt.type == MICRO_EVENT_TOUCH_TAP) {
-                        if (game_phase == MICRO_GAME_IDLE || game_phase == MICRO_GAME_RESULT) {
-                            game_phase = MICRO_GAME_WAITING;
-                            int64_t delay_ms = 1200 + (int64_t)(esp_random() % 2200U);
-                            game_wait_until_us = esp_timer_get_time() + delay_ms * 1000;
-                        } else if (game_phase == MICRO_GAME_WAITING) {
-                            game_phase = MICRO_GAME_RESULT;
-                            last_reaction_ms = 9999U;
-                            micro_audio_play_sfx(MICRO_SFX_SAD);
-                        } else if (game_phase == MICRO_GAME_GO) {
-                            last_reaction_ms = (uint32_t)((esp_timer_get_time() - game_go_us) / 1000);
-                            game_phase = MICRO_GAME_RESULT;
-                            buddy.memory.games_played++;
-                            buddy.memory.games_won++;
-                            buddy.memory.xp += 8;
-                            if (buddy.memory.best_reaction_ms == 0 || last_reaction_ms < buddy.memory.best_reaction_ms) {
-                                buddy.memory.best_reaction_ms = (uint16_t)last_reaction_ms;
-                            }
-                            micro_audio_play_sfx(MICRO_SFX_HAPPY);
-                            mem_dirty = false;
-                            memory_save(&buddy.memory);
-                        }
-                    }
                 } else if (screen == MICRO_SCREEN_NET) {
                     micro_net_info_t ni;
                     micro_net_get_info(&ni);
@@ -809,7 +572,7 @@ void app_main(void)
                 } else if (screen == MICRO_SCREEN_SETTINGS) {
                     if (evt.type == MICRO_EVENT_TOUCH_LONG_PRESS) {
                         micro_personality_init(&buddy);
-                        buddy.memory.face_style = 0;
+                        buddy.memory.face_style = 1;
                         micro_audio_set_enabled(buddy.memory.sound_enabled);
                         micro_display_set_rotation(buddy.memory.rotation);
                         micro_display_set_backlight(buddy.memory.brightness);
@@ -855,7 +618,7 @@ void app_main(void)
                             rapid_taps = 0;
                             feed_due_ms = 0;   /* it was a tickle, not a feeding */
                             ESP_LOGI(TAG, "TICKLE");
-                            tickle_anim = true;
+                            pet_react = MICRO_PET_REACT_TICKLE;
                             custom_banner = "HEHE! TICKLISH! (+3 XP)";
                             banner_sec = 3;
                             buddy.memory.xp += 3;
@@ -864,9 +627,11 @@ void app_main(void)
                         } else if (n == 2U) {
                             feed_due_ms = now_ms + TICKLE_WINDOW_MS;
                         } else {
+                            pet_react = MICRO_PET_REACT_POKE;
                             play_mood_sfx(buddy.mood);
                         }
                     } else if (evt.type == MICRO_EVENT_TOUCH_LONG_PRESS) {
+                        pet_react = MICRO_PET_REACT_HUG;
                         custom_banner = "COZY HUG <3 (+5 XP)";
                         banner_sec = 3;
                         mem_dirty = true;
@@ -884,6 +649,7 @@ void app_main(void)
             rapid_taps = 0;
             ESP_LOGI(TAG, "FEED (food %u)", (unsigned)next_food);
             micro_personality_feed(&buddy, next_food);
+            pet_react = MICRO_PET_REACT_FEED;
             if (buddy.mood == MICRO_MOOD_DIZZY) {
                 custom_banner = "SUGAR RUSH! DIZZY!";
             } else if (next_food == 1U) {
@@ -899,13 +665,6 @@ void app_main(void)
             micro_audio_play_sfx(MICRO_SFX_CHIRP);
         }
 
-        int8_t gaze_x = 0;
-        if ((frame % 60) < 15) {
-            gaze_x = -1;
-        } else if ((frame % 60) >= 30 && (frame % 60) < 45) {
-            gaze_x = 1;
-        }
-
         micro_net_info_t net_info = {0};
         micro_net_get_info(&net_info);
 
@@ -918,32 +677,12 @@ void app_main(void)
             .rtc_valid = rtc_ok,
             .battery_percent = bat_pct,
             .low_battery = low_bat,
-            .frame_count = frame++,
-            .gaze_x = gaze_x,
-            .gaze_y = 0,
             .banner_text = (banner_sec > 0) ? (custom_banner ? custom_banner : micro_day_greeting(buddy.day_period)) : NULL,
-            .game_phase = game_phase,
-            .last_reaction_ms = last_reaction_ms,
             .alarm_ringing = alarm_ringing,
-            .play_mode = play_mode,
-            .oracle_answer = oracle_answer,
-            .focus_rem_sec = focus_rem_sec,
-            .focus_running = focus_running,
-            .tickle_anim = tickle_anim,
-            .walk_anim = walk_anim,
-            .simon_state = simon_state,
-            .simon_level = simon_len,
-            .simon_lit_pad = simon_lit_pad,
-            .hl_cur_num = hl_cur_num,
-            .hl_streak = hl_streak,
-            .hl_last_result = hl_last_result,
-            .blitz_state = blitz_state,
-            .blitz_rem_sec = blitz_rem_sec,
-            .blitz_score = blitz_score,
-            .blitz_best = blitz_best,
+            .pet_react = pet_react,
         };
-        micro_ui_render(&ui_model);
-        tickle_anim = false;
-        walk_anim = false;
+        if (micro_ui_render(&ui_model) == ESP_OK) {
+            pet_react = MICRO_PET_REACT_NONE;
+        }
     }
 }

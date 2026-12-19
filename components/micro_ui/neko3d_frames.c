@@ -504,7 +504,197 @@ static const lv_image_dsc_t neko3d_49 = {
     .data = _binary_neko3d_frames_bin_start + 7056000,
 };
 
-const lv_image_dsc_t *const neko3d_frames[50] = {
+static const lv_image_dsc_t neko3d_50 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 7200000,
+};
+
+static const lv_image_dsc_t neko3d_51 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 7344000,
+};
+
+static const lv_image_dsc_t neko3d_52 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 7488000,
+};
+
+static const lv_image_dsc_t neko3d_53 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 7632000,
+};
+
+static const lv_image_dsc_t neko3d_54 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 7776000,
+};
+
+static const lv_image_dsc_t neko3d_55 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 7920000,
+};
+
+static const lv_image_dsc_t neko3d_56 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 8064000,
+};
+
+static const lv_image_dsc_t neko3d_57 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 8208000,
+};
+
+static const lv_image_dsc_t neko3d_58 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 8352000,
+};
+
+static const lv_image_dsc_t neko3d_59 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 8496000,
+};
+
+static const lv_image_dsc_t neko3d_60 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 8640000,
+};
+
+static const lv_image_dsc_t neko3d_61 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 8784000,
+};
+
+static const lv_image_dsc_t neko3d_62 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 8928000,
+};
+
+static const lv_image_dsc_t neko3d_63 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 9072000,
+};
+
+static const lv_image_dsc_t neko3d_64 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 9216000,
+};
+
+static const lv_image_dsc_t neko3d_65 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 9360000,
+};
+
+static const lv_image_dsc_t neko3d_66 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 9504000,
+};
+
+static const lv_image_dsc_t neko3d_67 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 9648000,
+};
+
+static const lv_image_dsc_t neko3d_68 = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565A8,
+    .header.w = 200,
+    .header.h = 240,
+    .header.stride = 400,
+    .data_size = 144000,
+    .data = _binary_neko3d_frames_bin_start + 9792000,
+};
+
+const lv_image_dsc_t *const neko3d_frames[69] = {
     &neko3d_0,
     &neko3d_1,
     &neko3d_2,
@@ -555,4 +745,23 @@ const lv_image_dsc_t *const neko3d_frames[50] = {
     &neko3d_47,
     &neko3d_48,
     &neko3d_49,
+    &neko3d_50,
+    &neko3d_51,
+    &neko3d_52,
+    &neko3d_53,
+    &neko3d_54,
+    &neko3d_55,
+    &neko3d_56,
+    &neko3d_57,
+    &neko3d_58,
+    &neko3d_59,
+    &neko3d_60,
+    &neko3d_61,
+    &neko3d_62,
+    &neko3d_63,
+    &neko3d_64,
+    &neko3d_65,
+    &neko3d_66,
+    &neko3d_67,
+    &neko3d_68,
 };
