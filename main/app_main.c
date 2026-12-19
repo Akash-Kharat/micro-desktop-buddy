@@ -299,8 +299,8 @@ void app_main(void)
     micro_personality_state_t buddy;
     micro_personality_init(&buddy);
     memory_load(&buddy.memory);
-    /* Characters: 0 = Owl, 3 = Neko (swipe up/down on the buddy screen to switch). */
-    if (buddy.memory.face_style != 0 && buddy.memory.face_style != 3) {
+    /* Characters: 0 = Owl, 3 = Neko, 1 = Neko 3D (swipe up/down on the buddy screen to switch). */
+    if (buddy.memory.face_style != 0 && buddy.memory.face_style != 3 && buddy.memory.face_style != 1) {
         buddy.memory.face_style = 0;
     }
 
@@ -486,8 +486,18 @@ void app_main(void)
                     micro_audio_play_sfx(MICRO_SFX_BOOP);
                 } else if (screen == MICRO_SCREEN_BUDDY &&
                            (evt.type == MICRO_EVENT_TOUCH_SWIPE_UP || evt.type == MICRO_EVENT_TOUCH_SWIPE_DOWN)) {
-                    buddy.memory.face_style = (buddy.memory.face_style == 3) ? 0 : 3;
-                    custom_banner = (buddy.memory.face_style == 3) ? "NYA~ NEKO IS HERE!" : "HOO! OWL IS BACK!";
+                    /* Cycle Owl -> Neko -> Neko 3D (up) or the reverse (down). */
+                    static const uint8_t order[3] = {0, 3, 1};
+                    static const char *const hello[3] = {"HOO! OWL IS BACK!", "NYA~ NEKO IS HERE!", "WHOA! NEKO 3D!"};
+                    int cur = 0;
+                    for (int k = 0; k < 3; k++) {
+                        if (order[k] == buddy.memory.face_style) {
+                            cur = k;
+                        }
+                    }
+                    cur = (evt.type == MICRO_EVENT_TOUCH_SWIPE_UP) ? (cur + 1) % 3 : (cur + 2) % 3;
+                    buddy.memory.face_style = order[cur];
+                    custom_banner = hello[cur];
                     banner_sec = 3;
                     mem_dirty = false;
                     memory_save(&buddy.memory);

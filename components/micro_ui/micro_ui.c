@@ -51,6 +51,19 @@ static lv_obj_t *s_owl_fx_lbl;
 
 /* Neko: chibi anime cat rig (face_style 3) */
 #define MICRO_STYLE_NEKO 3
+#define MICRO_STYLE_NEKO3D 1   /* pre-rendered 3D Neko (tools/render3d) */
+
+/* ---- Neko 3D: pre-rendered expression loops (tools/render3d) ---- */
+#include "neko3d_frames.h"
+extern const lv_image_dsc_t *const neko3d_frames[NEKO3D_FRAMES];
+static lv_obj_t *s_n3d_root;      /* moves (walk / tickle / hop) */
+static lv_obj_t *s_n3d_img;
+static lv_obj_t *s_n3d_fx_lbl;
+static lv_timer_t *s_n3d_timer;
+static uint8_t s_n3d_start, s_n3d_count, s_n3d_pos;   /* mood loop: a run of frames */
+static const uint8_t *s_n3d_ovl;  /* one-shot overlay (blink / glance) or NULL */
+static uint8_t s_n3d_ovl_len, s_n3d_ovl_pos;
+static uint8_t s_n3d_blink_in = 2; /* idle loops until the next blink */
 static lv_obj_t *s_neko_root;
 static lv_obj_t *s_neko_rig;     /* Bouncing/breathing group */
 #define NEKO_TAIL_SEGS 7
@@ -205,6 +218,20 @@ static void anim_walk_x_cb(void *var, int32_t deg)
 
 static void start_walk(lv_obj_t *root, lv_obj_t *foot_l, lv_obj_t *foot_r, int32_t foot_y)
 {
+    if (foot_l == NULL || foot_r == NULL) {
+        /* Sprite pets have no separate feet: just stroll. */
+        if (lv_anim_get(root, anim_walk_x_cb) == NULL) {
+            lv_anim_t w;
+            lv_anim_init(&w);
+            lv_anim_set_var(&w, root);
+            lv_anim_set_exec_cb(&w, anim_walk_x_cb);
+            lv_anim_set_values(&w, 0, 360);
+            lv_anim_set_duration(&w, WALK_MS);
+            lv_anim_set_path_cb(&w, lv_anim_path_linear);
+            lv_anim_start(&w);
+        }
+        return;
+    }
     if (lv_anim_get(root, anim_walk_x_cb) != NULL) {
         return;   /* already walking */
     }
@@ -255,11 +282,149 @@ static void set_lbl(lv_obj_t *lbl, const char *txt)
     }
 }
 
+/* One-shot overlays, played from the idle pose and then back to the mood loop. */
+static const uint8_t s_n3d_glance[] = {
+    NEKO3D_IDLE_START, NEKO3D_GLANCE_START + 1, NEKO3D_GLANCE_START, NEKO3D_GLANCE_START, NEKO3D_GLANCE_START,
+    NEKO3D_GLANCE_START + 1, NEKO3D_IDLE_START, NEKO3D_GLANCE_START + 2, NEKO3D_GLANCE_START + 3,
+    NEKO3D_GLANCE_START + 3, NEKO3D_GLANCE_START + 3, NEKO3D_GLANCE_START + 2, NEKO3D_IDLE_START};
+static const uint8_t s_n3d_blink[] = {NEKO3D_BLINK_START, NEKO3D_BLINK_START + 1, NEKO3D_BLINK_START,
+                                      NEKO3D_IDLE_START};
+
+static void n3d_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (s_n3d_img == NULL || s_n3d_count == 0 || lv_obj_is_hidden(s_n3d_root) || s_cur_screen != MICRO_SCREEN_BUDDY) {
+        return;
+    }
+    uint8_t f;
+    if (s_n3d_ovl != NULL) {
+        f = s_n3d_ovl[s_n3d_ovl_pos++];
+        if (s_n3d_ovl_pos >= s_n3d_ovl_len) {
+            s_n3d_ovl = NULL;
+            s_n3d_pos = 0;
+        }
+    } else {
+        s_n3d_pos = (uint8_t)((s_n3d_pos + 1) % s_n3d_count);
+        f = (uint8_t)(s_n3d_start + s_n3d_pos);
+        /* Idle: blink now and then, like a real cat. */
+        if (s_n3d_start == NEKO3D_IDLE_START && s_n3d_pos == 0 && --s_n3d_blink_in == 0) {
+            s_n3d_blink_in = (uint8_t)(2 + (lv_rand(0, 2)));
+            s_n3d_ovl = s_n3d_blink;
+            s_n3d_ovl_len = sizeof(s_n3d_blink);
+            s_n3d_ovl_pos = 0;
+        }
+    }
+    lv_image_set_src(s_n3d_img, neko3d_frames[f]);
+}
+
+/* Loop frames start..start+count-1, one every frame_ms. The cat never spins: only face and pose change. */
+static void n3d_play(uint8_t start, uint8_t count, uint32_t frame_ms)
+{
+    s_n3d_start = start;
+    s_n3d_count = count;
+    s_n3d_pos = 0;
+    s_n3d_ovl = NULL;
+    s_n3d_blink_in = 2;
+    lv_timer_set_period(s_n3d_timer, frame_ms);
+    lv_image_set_src(s_n3d_img, neko3d_frames[start]);
+}
+
+/* Idle action: glance left and right, then back to the current loop. */
+static void n3d_look_around(void)
+{
+    if (s_n3d_count != 0 && s_n3d_ovl == NULL && s_n3d_start == NEKO3D_IDLE_START) {
+        s_n3d_ovl = s_n3d_glance;
+        s_n3d_ovl_len = sizeof(s_n3d_glance);
+        s_n3d_ovl_pos = 0;
+    }
+}
+
+static void build_neko3d(lv_obj_t *scr)
+{
+    s_n3d_root = lv_obj_create(scr);
+    lv_obj_set_size(s_n3d_root, 240, 246);   /* full screen below the status chips */
+    lv_obj_set_style_bg_opa(s_n3d_root, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_n3d_root, 0, 0);
+    lv_obj_set_style_pad_all(s_n3d_root, 0, 0);
+    lv_obj_set_scrollable(s_n3d_root, false);
+
+    s_n3d_img = lv_image_create(s_n3d_root);
+    lv_image_set_src(s_n3d_img, neko3d_frames[NEKO3D_IDLE_START]);
+    lv_obj_align(s_n3d_img, LV_ALIGN_BOTTOM_MID, 0, -4);
+
+    s_n3d_fx_lbl = lv_label_create(s_n3d_root);
+    lv_obj_set_style_text_font(s_n3d_fx_lbl, &lv_font_montserrat_20, 0);
+    lv_obj_align(s_n3d_fx_lbl, LV_ALIGN_TOP_RIGHT, -12, 6);
+    lv_obj_set_hidden(s_n3d_fx_lbl, true);
+
+    s_n3d_timer = lv_timer_create(n3d_timer_cb, 80, NULL);
+    lv_obj_set_hidden(s_n3d_root, true);
+}
+
+static void apply_neko3d_mood(micro_mood_t mood)
+{
+    lv_anim_delete(s_n3d_img, NULL);
+    lv_anim_delete(s_n3d_fx_lbl, NULL);
+    lv_obj_align(s_n3d_img, LV_ALIGN_BOTTOM_MID, 0, -4);
+    lv_obj_set_hidden(s_n3d_fx_lbl, true);
+
+    const char *fx = NULL;
+    uint32_t fx_col = 0;
+    switch (mood) {
+    case MICRO_MOOD_HAPPY:
+        n3d_play(NEKO3D_HAPPY_START, NEKO3D_HAPPY_COUNT, 140);         /* paw wave, big smile, wagging */
+        fx = "!";
+        fx_col = 0xFFBE46;
+        break;
+    case MICRO_MOOD_AFFECTIONATE:
+        n3d_play(NEKO3D_LOVE_START, NEKO3D_LOVE_COUNT, 260);          /* eyes closed, rosy, swaying head */
+        fx = "<3";
+        fx_col = 0xFF5A82;
+        break;
+    case MICRO_MOOD_CURIOUS:
+        n3d_play(NEKO3D_CURIOUS_START, NEKO3D_CURIOUS_COUNT, 300); /* head tilt, "o" mouth, one ear down */
+        fx = "?";
+        fx_col = 0x5AE1FF;
+        break;
+    case MICRO_MOOD_SURPRISED:
+        n3d_play(NEKO3D_SURPRISED_START, NEKO3D_SURPRISED_COUNT, 90); /* wide eyes, puffed tail, trembling */
+        start_anim(s_n3d_img, anim_y_cb, -4, -12, 150, 200, 0, lv_anim_path_overshoot);   /* startled hop */
+        fx = "!!";
+        fx_col = 0xFFBE46;
+        break;
+    case MICRO_MOOD_DIZZY:
+        n3d_play(NEKO3D_DIZZY_START, NEKO3D_DIZZY_COUNT, 160);         /* spiral eyes, head wobbling */
+        fx = "@";
+        fx_col = 0xFFD250;
+        break;
+    case MICRO_MOOD_SLEEPY:
+        n3d_play(NEKO3D_SLEEPY_START, NEKO3D_SLEEPY_COUNT, 420);        /* drowsy, then curls into a loaf */
+        fx = "Zzz";
+        fx_col = 0x7896D2;
+        break;
+    case MICRO_MOOD_SAD:
+        n3d_play(NEKO3D_SAD_START, NEKO3D_SAD_COUNT, 450);           /* droopy eyes, frown, tear, ears and tail down */
+        break;
+    case MICRO_MOOD_IDLE:
+    default:
+        n3d_play(NEKO3D_IDLE_START, NEKO3D_IDLE_COUNT, 220);          /* tail wag with an occasional blink */
+        break;
+    }
+    if (fx != NULL) {
+        lv_label_set_text(s_n3d_fx_lbl, fx);
+        lv_obj_set_style_text_color(s_n3d_fx_lbl, lv_color_hex(fx_col), 0);
+        lv_obj_set_hidden(s_n3d_fx_lbl, false);
+    }
+}
+
 static void blink_timer_cb(lv_timer_t *t)
 {
     (void)t;
     if (s_cur_screen != MICRO_SCREEN_BUDDY) {
         return;
+    }
+    if (s_last_style == MICRO_STYLE_NEKO3D) {
+        return;   /* sprite pet: blinking would need its own frames */
     }
     if (s_last_mood == MICRO_MOOD_SLEEPY || s_last_mood == MICRO_MOOD_DIZZY) {
         return;
@@ -801,6 +966,9 @@ static void build_buddy_screen(void)
 
     build_neko_rig(scr);
     lv_obj_align(s_neko_root, LV_ALIGN_CENTER, 0, 6);
+
+    build_neko3d(scr);
+    lv_obj_align(s_n3d_root, LV_ALIGN_BOTTOM_MID, 0, 0);
 
     s_eye_l = make_eye(scr, -46, &s_pupil_l);
     s_eye_r = make_eye(scr, 46, &s_pupil_r);
@@ -1356,23 +1524,27 @@ static void apply_neko_mood_animations(micro_mood_t mood)
 
 static void apply_mood_animations(micro_mood_t mood, uint8_t style, lv_color_t accent)
 {
-    if ((style % 4) == 0) {
+    uint8_t st = (uint8_t)(style % 4);
+    lv_obj_set_hidden(s_owl_root, st != 0);
+    lv_obj_set_hidden(s_neko_root, st != MICRO_STYLE_NEKO);
+    lv_obj_set_hidden(s_n3d_root, st != MICRO_STYLE_NEKO3D);
+    lv_obj_set_hidden(s_buddy_glow, st == MICRO_STYLE_NEKO3D);   /* the 3D pet uses the whole screen */
+    if (st == 0) {
         set_minimal_face_hidden(true);
-        lv_obj_set_hidden(s_neko_root, true);
-        lv_obj_set_hidden(s_owl_root, false);
         apply_owl_mood_animations(mood);
         return;
     }
-    if ((style % 4) == MICRO_STYLE_NEKO) {
+    if (st == MICRO_STYLE_NEKO) {
         set_minimal_face_hidden(true);
-        lv_obj_set_hidden(s_owl_root, true);
-        lv_obj_set_hidden(s_neko_root, false);
         apply_neko_mood_animations(mood);
         return;
     }
+    if (st == MICRO_STYLE_NEKO3D) {
+        set_minimal_face_hidden(true);
+        apply_neko3d_mood(mood);
+        return;
+    }
 
-    lv_obj_set_hidden(s_owl_root, true);
-    lv_obj_set_hidden(s_neko_root, true);
     set_minimal_face_hidden(false);
 
     lv_anim_delete(s_eye_l, NULL);
@@ -1514,7 +1686,8 @@ esp_err_t micro_ui_render(const micro_ui_model_t *m)
             lv_obj_set_style_text_color(s_buddy_need_lbl, lv_color_hex(0x8AB4F8), 0);
         } else {
             static const char *const neko_stages[] = {"KITTEN", "NEKO", "SCHOLAR", "MASTER"};
-            bool is_neko = (m->personality->memory.face_style % 4) == MICRO_STYLE_NEKO;
+            uint8_t st_name = (uint8_t)(m->personality->memory.face_style % 4);
+            bool is_neko = st_name == MICRO_STYLE_NEKO || st_name == MICRO_STYLE_NEKO3D;
             set_lbl(s_buddy_need_lbl, is_neko ? neko_stages[stage % 4] : micro_personality_stage_name(stage));
             lv_obj_set_style_text_color(s_buddy_need_lbl, M3_ON_SURFACE, 0);
         }
@@ -1564,18 +1737,23 @@ esp_err_t micro_ui_render(const micro_ui_model_t *m)
             lv_mem_monitor_t mon;
             lv_mem_monitor(&mon);
             ESP_LOGI("micro_ui", "show %s mood=%s | lvgl used %u%% (frag %u%%) | heap int %u (min %u) psram %u",
-                     (s_last_style % 4) == MICRO_STYLE_NEKO ? "NEKO" : "OWL",
+                     (s_last_style % 4) == MICRO_STYLE_NEKO ? "NEKO" : ((s_last_style % 4) == MICRO_STYLE_NEKO3D ? "NEKO3D" : "OWL"),
                      micro_mood_name(s_last_mood), (unsigned)mon.used_pct, (unsigned)mon.frag_pct,
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
         }
-        bool neko = (m->personality->memory.face_style % 4) == MICRO_STYLE_NEKO;
+        uint8_t style_now = (uint8_t)(m->personality->memory.face_style % 4);
+        bool neko = style_now == MICRO_STYLE_NEKO;
+        bool neko3d = style_now == MICRO_STYLE_NEKO3D;
         if (m->tickle_anim) {
-            start_anim(neko ? s_neko_rig : s_owl_rig, anim_x_cb, -8, 8, 70, 70, 2, lv_anim_path_ease_in_out);
+            start_anim(neko3d ? s_n3d_img : (neko ? s_neko_rig : s_owl_rig), anim_x_cb, -8, 8, 70, 70, 2,
+                       lv_anim_path_ease_in_out);
         }
         if (m->walk_anim) {
-            if (neko) {
+            if (neko3d) {
+                n3d_look_around();   /* a sprite sliding sideways looks odd: turn and look instead */
+            } else if (neko) {
                 start_walk(s_neko_root, s_neko_paw_l, s_neko_paw_r, -6);
             } else {
                 start_walk(s_owl_root, s_owl_foot_l, s_owl_foot_r, -6);
@@ -1583,7 +1761,9 @@ esp_err_t micro_ui_render(const micro_ui_model_t *m)
         }
         if (m->gaze_x != s_last_gaze_x) {
             s_last_gaze_x = m->gaze_x;
-            if (neko) {
+            if (neko3d) {
+                /* sprite pet: no separate eyes */
+            } else if (neko) {
                 start_anim(s_neko_iris_l, anim_x_cb, lv_obj_get_x_aligned(s_neko_iris_l), m->gaze_x * 3, 220, 0, 0, lv_anim_path_ease_out);
                 start_anim(s_neko_iris_r, anim_x_cb, lv_obj_get_x_aligned(s_neko_iris_r), m->gaze_x * 3, 220, 0, 0, lv_anim_path_ease_out);
             } else if ((m->personality->memory.face_style % 4) == 0) {
