@@ -74,7 +74,7 @@ void micro_personality_handle_event(micro_personality_state_t *state, const micr
     case MICRO_EVENT_TOUCH_TAP:
         state->idle_sec = 0;
         state->memory.total_taps++;
-        state->memory.xp += 2;
+        micro_personality_add_xp(state, 2);
         state->attention = clamp_u8((int)state->attention + 12);
         if (state->mood == MICRO_MOOD_SLEEPY) {
             state->mood = MICRO_MOOD_SURPRISED;
@@ -94,7 +94,7 @@ void micro_personality_handle_event(micro_personality_state_t *state, const micr
     case MICRO_EVENT_TOUCH_DOUBLE_TAP:
         state->idle_sec = 0;
         state->memory.total_taps += 2;
-        state->memory.xp += 3;
+        micro_personality_add_xp(state, 3);
         state->curiosity = clamp_u8((int)state->curiosity + 12);
         state->attention = clamp_u8((int)state->attention + 10);
         state->mood = MICRO_MOOD_CURIOUS;
@@ -103,7 +103,7 @@ void micro_personality_handle_event(micro_personality_state_t *state, const micr
 
     case MICRO_EVENT_TOUCH_LONG_PRESS:
         state->idle_sec = 0;
-        state->memory.xp += 5;
+        micro_personality_add_xp(state, 5);
         state->happiness = clamp_u8((int)state->happiness + 15);
         state->attention = clamp_u8((int)state->attention + 15);
         state->mood = MICRO_MOOD_AFFECTIONATE;
@@ -217,14 +217,14 @@ void micro_personality_feed(micro_personality_state_t *state, uint8_t food_type)
     if (food_type == 1U) {
         state->hunger = clamp_u8((int)state->hunger + 35);
         state->energy = clamp_u8((int)state->energy + 15);
-        state->memory.xp += 6;
+        micro_personality_add_xp(state, 6);
         state->cookies_eaten = 0;
         state->mood = MICRO_MOOD_AFFECTIONATE;
         state->mood_hold_sec = 5;
     } else if (food_type == 2U) {
         state->hunger = clamp_u8((int)state->hunger + 10);
         state->happiness = clamp_u8((int)state->happiness + 18);
-        state->memory.xp += 4;
+        micro_personality_add_xp(state, 4);
         state->cookies_eaten++;
         if (state->cookies_eaten >= 3U) {
             state->mood = MICRO_MOOD_DIZZY;
@@ -237,26 +237,51 @@ void micro_personality_feed(micro_personality_state_t *state, uint8_t food_type)
     } else {
         state->hunger = clamp_u8((int)state->hunger + 20);
         state->energy = clamp_u8((int)state->energy + 8);
-        state->memory.xp += 5;
+        micro_personality_add_xp(state, 5);
         state->cookies_eaten = 0;
         state->mood = MICRO_MOOD_HAPPY;
         state->mood_hold_sec = 4;
     }
 }
 
-uint8_t micro_personality_get_stage(const micro_personality_state_t *state)
+/* XP needed to reach a level grows with the level: L2 at 25, L5 at 250, L10 at 1125,
+ * L20 at 4750, L30 at 10875 -- each level takes a little longer than the last. */
+static uint32_t xp_for_level(uint32_t level)
+{
+    return 25U * level * (level - 1U) / 2U;
+}
+
+void micro_personality_add_xp(micro_personality_state_t *state, uint16_t amount)
 {
     if (state == NULL) {
-        return 0;
+        return;
     }
-    uint16_t xp = state->memory.xp;
-    if (xp >= 300U) {
+    uint32_t xp = (uint32_t)state->memory.xp + amount;
+    state->memory.xp = (uint16_t)(xp > 0xFFFFU ? 0xFFFFU : xp);   /* saturate, never wrap */
+}
+
+uint16_t micro_personality_get_level(const micro_personality_state_t *state)
+{
+    if (state == NULL) {
+        return 1;
+    }
+    uint32_t level = 1;
+    while (xp_for_level(level + 1U) <= state->memory.xp) {
+        level++;
+    }
+    return (uint16_t)level;
+}
+
+uint8_t micro_personality_get_stage(const micro_personality_state_t *state)
+{
+    uint16_t level = micro_personality_get_level(state);
+    if (level >= 30U) {
         return 3;
     }
-    if (xp >= 150U) {
+    if (level >= 15U) {
         return 2;
     }
-    if (xp >= 50U) {
+    if (level >= 5U) {
         return 1;
     }
     return 0;
@@ -265,11 +290,11 @@ uint8_t micro_personality_get_stage(const micro_personality_state_t *state)
 const char *micro_personality_stage_name(uint8_t stage)
 {
     switch (stage) {
-    case 1:  return "OWL";
+    case 1:  return "NEKO";
     case 2:  return "SCHOLAR";
     case 3:  return "MASTER";
     case 0:
-    default: return "OWLET";
+    default: return "KITTEN";
     }
 }
 

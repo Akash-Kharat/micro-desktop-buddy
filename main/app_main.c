@@ -31,16 +31,29 @@ static const char *TAG = "app_main";
 static const char *NVS_NAMESPACE = "micro_mem";
 static const char *NVS_KEY_MEMORY = "companion";
 
+/* Bumped when saved XP must be wiped once: v1 clears XP inflated by early phantom touches
+ * and starts everyone on the new level curve. */
+#define XP_VERSION 1
+static const char *NVS_KEY_XP_VER = "xp_ver";
+
 static void memory_load(micro_companion_memory_t *mem)
 {
     nvs_handle_t h;
-    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) {
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) {
         return;
     }
     size_t sz = sizeof(*mem);
     if (nvs_get_blob(h, NVS_KEY_MEMORY, mem, &sz) == ESP_OK && sz == sizeof(*mem)) {
-        ESP_LOGI(TAG, "Loaded companion memory (taps=%lu, theme=%u, style=%u)",
-                 (unsigned long)mem->total_taps, mem->theme, mem->face_style);
+        ESP_LOGI(TAG, "Loaded companion memory (taps=%lu, xp=%u, theme=%u)",
+                 (unsigned long)mem->total_taps, mem->xp, mem->theme);
+    }
+    uint8_t ver = 0;
+    if (nvs_get_u8(h, NVS_KEY_XP_VER, &ver) != ESP_OK || ver != XP_VERSION) {
+        ESP_LOGW(TAG, "XP reset (was %u) for level curve v%d", mem->xp, XP_VERSION);
+        mem->xp = 0;
+        (void)nvs_set_blob(h, NVS_KEY_MEMORY, mem, sizeof(*mem));
+        (void)nvs_set_u8(h, NVS_KEY_XP_VER, XP_VERSION);
+        (void)nvs_commit(h);
     }
     nvs_close(h);
 }
@@ -345,7 +358,7 @@ void app_main(void)
                         buddy.memory.streak_days = 1;
                     }
                     buddy.memory.last_checkin_yday = yday;
-                    buddy.memory.xp += 10;
+                    micro_personality_add_xp(&buddy, 10);
                     mem_dirty = true;
                 }
             }
@@ -621,7 +634,7 @@ void app_main(void)
                             pet_react = MICRO_PET_REACT_TICKLE;
                             custom_banner = "HEHE! TICKLISH! (+3 XP)";
                             banner_sec = 3;
-                            buddy.memory.xp += 3;
+                            micro_personality_add_xp(&buddy, 3);
                             mem_dirty = true;
                             micro_audio_play_sfx(MICRO_SFX_HAPPY);
                         } else if (n == 2U) {

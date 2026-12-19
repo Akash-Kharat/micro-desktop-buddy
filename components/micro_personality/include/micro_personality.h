@@ -65,6 +65,8 @@ void micro_personality_init(micro_personality_state_t *state);
 void micro_personality_set_hour(micro_personality_state_t *state, int hour);
 void micro_personality_handle_event(micro_personality_state_t *state, const micro_event_t *event);
 void micro_personality_feed(micro_personality_state_t *state, uint8_t food_type);
+void micro_personality_add_xp(micro_personality_state_t *state, uint16_t amount);
+uint16_t micro_personality_get_level(const micro_personality_state_t *state);
 uint8_t micro_personality_get_stage(const micro_personality_state_t *state);
 const char *micro_personality_stage_name(uint8_t stage);
 const char *micro_mood_name(micro_mood_t mood);

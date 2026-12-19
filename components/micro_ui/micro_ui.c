@@ -806,7 +806,7 @@ esp_err_t micro_ui_render(const micro_ui_model_t *m)
 
     if (s_cur_screen == MICRO_SCREEN_BUDDY) {
         uint8_t stage = micro_personality_get_stage(m->personality);
-        uint16_t level = (uint16_t)(m->personality->memory.xp / 25U + 1U);
+        uint16_t level = micro_personality_get_level(m->personality);
         if (m->personality->memory.streak_days > 0) {
             snprintf(buf, sizeof(buf), "LV.%u • %ud", level, m->personality->memory.streak_days);
         } else {
@@ -822,8 +822,7 @@ esp_err_t micro_ui_render(const micro_ui_model_t *m)
             set_lbl(s_buddy_need_lbl, "SLEEPY");
             lv_obj_set_style_text_color(s_buddy_need_lbl, lv_color_hex(0x8AB4F8), 0);
         } else {
-            static const char *const neko_stages[] = {"KITTEN", "NEKO", "SCHOLAR", "MASTER"};
-            set_lbl(s_buddy_need_lbl, neko_stages[stage % 4]);
+            set_lbl(s_buddy_need_lbl, micro_personality_stage_name(stage));
             lv_obj_set_style_text_color(s_buddy_need_lbl, M3_ON_SURFACE, 0);
         }
 
