@@ -17,4 +17,5 @@ idf_component_register(
         micro_personality
         micro_ui
         micro_diagnostics
+        micro_ota
 )

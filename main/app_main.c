@@ -1,9 +1,13 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <time.h>
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_system.h"
+#include "micro_ota.h"
+#include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
@@ -303,6 +307,7 @@ void app_main(void)
     (void)micro_imu_init();
     (void)micro_rtc_init();
     (void)micro_net_init();
+    (void)micro_ota_init();
 
     micro_diag_report_t diag = {0};
     (void)micro_diagnostics_run(&diag);
@@ -336,6 +341,14 @@ void app_main(void)
     bool screen_dimmed = false;
     bool screen_asleep = false;
     uint32_t hydration_sec = 0;
+
+    /* Over-the-air updates: a fresh update is marked healthy after 30 s of running normally
+     * (otherwise the bootloader rolls back to the previous app). Updates are checked 20 s after
+     * Wi-Fi connects, then every CONFIG_MICRO_OTA_CHECK_HOURS. */
+    uint32_t uptime_sec = 0;
+    uint32_t wifi_up_sec = 0;
+    uint32_t ota_restart_in = 0;
+    static char ota_banner[48];
 
     int64_t last_tap_ms = 0;
     uint8_t rapid_taps = 0;
@@ -456,6 +469,33 @@ void app_main(void)
                     banner_sec = 30;
                     micro_audio_play_sfx(MICRO_SFX_ALARM);
                 } else if (evt.type == MICRO_EVENT_TICK_1S) {
+                    uptime_sec++;
+                    if (uptime_sec == 30U) {
+                        micro_ota_mark_healthy();
+                    }
+                    micro_net_info_t oni;
+                    micro_net_get_info(&oni);
+                    wifi_up_sec = oni.wifi_connected ? wifi_up_sec + 1U : 0U;
+                    if (wifi_up_sec >= 20U && (wifi_up_sec - 20U) % (CONFIG_MICRO_OTA_CHECK_HOURS * 3600U) == 0U) {
+                        (void)micro_ota_check_now();
+                    }
+                    micro_ota_status_t ota;
+                    micro_ota_get_status(&ota);
+                    if (ota.state == MICRO_OTA_DOWNLOADING && !alarm_ringing) {
+                        snprintf(ota_banner, sizeof(ota_banner), "UPDATING %u%%", ota.percent);
+                        custom_banner = ota_banner;
+                        banner_sec = 2;
+                    } else if (ota.state == MICRO_OTA_READY && ota_restart_in == 0U && !alarm_ringing) {
+                        snprintf(ota_banner, sizeof(ota_banner), "UPDATED TO %s!", ota.new_version);
+                        custom_banner = ota_banner;
+                        banner_sec = 4;
+                        ota_restart_in = 4;
+                    }
+                    if (ota_restart_in > 0U && --ota_restart_in == 0U) {
+                        ESP_LOGI(TAG, "restarting into v%s", ota.new_version);
+                        memory_save(&buddy.memory);
+                        esp_restart();
+                    }
                     if (banner_sec > 0) {
                         banner_sec--;
                         if (banner_sec == 0) {

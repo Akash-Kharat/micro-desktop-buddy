@@ -4,6 +4,8 @@ sdkconfig
 sdkconfig.old
 managed_components/
 dependencies.lock
+# copy esptool keeps for its fast reflash
+*_flashed.bin
 
 # IDE / OS
 .vscode/

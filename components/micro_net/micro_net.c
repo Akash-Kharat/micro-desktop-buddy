@@ -12,6 +12,7 @@
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
@@ -263,6 +264,25 @@ static void stop_http_portal(void)
     }
 }
 
+/* After the quick retries fail, keep trying now and then, so the device (and its updates) comes
+ * back by itself after a router outage. Spaced out to leave the shared radio to BLE. */
+#define MICRO_WIFI_SLOW_RETRY_SEC 120
+#define MICRO_WIFI_TX_POWER       34
+static esp_timer_handle_t s_wifi_slow_retry;
+
+static void wifi_slow_retry_cb(void *arg)
+{
+    (void)arg;
+    lock_info();
+    bool skip = s_info.wifi_connected || s_info.ap_active;   /* do not disturb the setup portal */
+    unlock_info();
+    if (!skip) {
+        esp_wifi_connect();
+    } else {
+        (void)esp_timer_start_once(s_wifi_slow_retry, MICRO_WIFI_SLOW_RETRY_SEC * 1000000ULL);
+    }
+}
+
 static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
@@ -277,14 +297,19 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_info.ip_str[0] = '\0';
         s_info.rssi = 0;
         unlock_info();
+        const wifi_event_sta_disconnected_t *d = (const wifi_event_sta_disconnected_t *)data;
         if (s_wifi_retry_cnt < MICRO_WIFI_MAX_RETRIES) {
             s_wifi_retry_cnt++;
             esp_wifi_connect();
         } else {
-            ESP_LOGW(TAG, "Wi-Fi connect failed after %d tries (pausing retries so BLE stays stable)", MICRO_WIFI_MAX_RETRIES);
+            ESP_LOGW(TAG, "Wi-Fi \"%.*s\" failed (reason %d, %d dBm): next try in %d s", d->ssid_len, (const char *)d->ssid,
+                     d->reason, d->rssi, MICRO_WIFI_SLOW_RETRY_SEC);
+            (void)esp_timer_stop(s_wifi_slow_retry);
+            (void)esp_timer_start_once(s_wifi_slow_retry, MICRO_WIFI_SLOW_RETRY_SEC * 1000000ULL);
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         s_wifi_retry_cnt = 0;
+        (void)esp_timer_stop(s_wifi_slow_retry);
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)data;
         wifi_ap_record_t ap_info = {0};
         (void)esp_wifi_sta_get_ap_info(&ap_info);
@@ -650,6 +675,8 @@ esp_err_t micro_net_init(void)
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    const esp_timer_create_args_t retry_args = {.callback = wifi_slow_retry_cb, .name = "wifi_retry"};
+    ESP_ERROR_CHECK(esp_timer_create(&retry_args, &s_wifi_slow_retry));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL));
 
@@ -676,6 +703,9 @@ esp_err_t micro_net_init(void)
     }
 
     ESP_ERROR_CHECK(esp_wifi_start());
+    /* This board's antenna distorts at full power, so access points do not hear it: joins failed 4 of
+     * 4 boots at the default power and worked 4 of 4 at 8.5 dBm (units of 0.25 dBm). */
+    ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(MICRO_WIFI_TX_POWER));
 
     /* SNTP setup */
     esp_sntp_config_t sntp_cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");

@@ -34,3 +34,8 @@ CONFIG_LV_FONT_MONTSERRAT_40=y
 
 # LVGL heap lives in PSRAM (components/micro_ui/lv_mem_psram.c)
 CONFIG_LV_USE_CUSTOM_MALLOC=y
+
+# Over-the-air updates (components/micro_ota): roll back a new app that fails before it is
+# marked healthy; TLS buffers go to PSRAM to spare internal RAM (Wi-Fi + BLE + LVGL).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

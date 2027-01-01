@@ -4,12 +4,73 @@
 #include "micro_display.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_partition.h"
 #include "neko3d_frames.h"
 #include <stdio.h>
 #include <string.h>
 
-/* Pre-rendered Neko 3D frames (neko3d_frames.c / .bin, made by tools/render3d). */
-extern const lv_image_dsc_t *const neko3d_frames[NEKO3D_FRAMES];
+/* Pre-rendered Neko 3D frames live in the "assets" flash partition (neko3d_frames.bin, made by
+ * tools/render3d/png2lvgl.py) and are memory-mapped at start-up, which keeps them out of the app
+ * image so two app slots fit for over-the-air updates. */
+#define NEKO3D_ASSET_VERSION 1      /* lowest asset version this firmware can use */
+static lv_image_dsc_t s_frame_dsc[NEKO3D_FRAMES];
+static const lv_image_dsc_t *neko3d_frames[NEKO3D_FRAMES];
+static bool s_assets_ok;
+
+typedef struct {
+    char magic[4];
+    uint32_t version, count, data_off, total, crc;
+    uint8_t pad[40];
+} n3d_asset_header_t;
+
+typedef struct {
+    uint16_t w, h;
+    uint32_t off, size, zero;
+} n3d_asset_entry_t;
+
+static bool n3d_load_assets(void)
+{
+    const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "assets");
+    if (part == NULL) {
+        ESP_LOGE("micro_ui", "no assets partition");
+        return false;
+    }
+    n3d_asset_header_t hdr;
+    if (esp_partition_read(part, 0, &hdr, sizeof(hdr)) != ESP_OK || memcmp(hdr.magic, "NKA1", 4) != 0 ||
+        hdr.total > part->size || hdr.count < NEKO3D_FRAMES || hdr.version < NEKO3D_ASSET_VERSION ||
+        hdr.data_off < sizeof(hdr) + hdr.count * sizeof(n3d_asset_entry_t)) {
+        ESP_LOGE("micro_ui", "cat assets missing or too old (flash neko3d_frames.bin to the assets partition)");
+        return false;
+    }
+    const uint8_t *base;
+    esp_partition_mmap_handle_t mh;
+    if (esp_partition_mmap(part, 0, hdr.total, ESP_PARTITION_MMAP_DATA, (const void **)&base, &mh) != ESP_OK) {
+        ESP_LOGE("micro_ui", "could not map the assets partition");
+        return false;
+    }
+    const n3d_asset_entry_t *tab = (const n3d_asset_entry_t *)(base + sizeof(hdr));
+    for (int i = 0; i < NEKO3D_FRAMES; i++) {
+        const n3d_asset_entry_t *e = &tab[i];
+        if (e->off < hdr.data_off || e->off + e->size > hdr.total || e->size != (uint32_t)e->w * e->h * 3U) {
+            ESP_LOGE("micro_ui", "cat asset frame %d is corrupt", i);
+            esp_partition_munmap(mh);
+            return false;
+        }
+        s_frame_dsc[i] = (lv_image_dsc_t){
+            .header.magic = LV_IMAGE_HEADER_MAGIC,
+            .header.cf = LV_COLOR_FORMAT_RGB565A8,
+            .header.w = e->w,
+            .header.h = e->h,
+            .header.stride = (uint32_t)e->w * 2U,
+            .data_size = e->size,
+            .data = base + e->off,
+        };
+        neko3d_frames[i] = &s_frame_dsc[i];
+    }
+    ESP_LOGI("micro_ui", "cat assets v%u: %u frames mapped (%u KB)", (unsigned)hdr.version, (unsigned)hdr.count,
+             (unsigned)(hdr.total / 1024U));
+    return true;
+}
 
 static bool s_ui_ready = false;
 static micro_screen_t s_cur_screen = MICRO_SCREEN_BUDDY;
@@ -353,6 +414,16 @@ static void build_neko3d(lv_obj_t *scr)
     lv_obj_set_scrollable(s_n3d_root, false);
     lv_obj_align(s_n3d_root, LV_ALIGN_BOTTOM_MID, 0, 0);
 
+    s_assets_ok = n3d_load_assets();
+    if (!s_assets_ok) {
+        lv_obj_t *msg = lv_label_create(s_n3d_root);
+        lv_label_set_text(msg, "Cat files missing.\nPlease reflash.");
+        lv_obj_set_style_text_align(msg, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_color(msg, M3_ON_SUB, 0);
+        lv_obj_center(msg);
+        return;
+    }
+
     s_n3d_img = lv_image_create(s_n3d_root);
     lv_image_set_src(s_n3d_img, neko3d_frames[NEKO3D_IDLE_START]);
     lv_obj_align(s_n3d_img, LV_ALIGN_BOTTOM_MID, 0, N3D_IMG_Y);
@@ -367,6 +438,9 @@ static void build_neko3d(lv_obj_t *scr)
 
 static void apply_neko3d_mood(micro_mood_t mood)
 {
+    if (!s_assets_ok) {
+        return;
+    }
     lv_anim_delete(s_n3d_img, NULL);
     lv_obj_align(s_n3d_img, LV_ALIGN_BOTTOM_MID, 0, N3D_IMG_Y);
     lv_obj_set_hidden(s_n3d_fx_lbl, true);
@@ -429,6 +503,9 @@ static void apply_neko3d_mood(micro_mood_t mood)
 /* React to what the user just did; the reaction itself is picked at random. */
 static void n3d_react(micro_pet_react_t r)
 {
+    if (!s_assets_ok) {
+        return;
+    }
     bool calm = (s_n3d_mood == MICRO_MOOD_IDLE || s_n3d_mood == MICRO_MOOD_CURIOUS);
     switch (r) {
     case MICRO_PET_REACT_POKE:

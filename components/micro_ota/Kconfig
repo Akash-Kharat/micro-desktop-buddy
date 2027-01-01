@@ -1,0 +1,18 @@
+menu "micro OTA updates"
+
+    config MICRO_OTA_MANIFEST_URL
+        string "Update manifest URL"
+        default "https://github.com/Akash-Kharat/micro-desktop-buddy/releases/latest/download/version.json"
+        help
+            JSON file the device reads to learn about new firmware, for example:
+            {"version": "0.3.0", "url": "https://.../micro.bin", "min_assets": 1}
+            "version" is compared with the running app version (version.txt). "url" is the app
+            image (build/micro.bin). "min_assets" is the cat-frame asset version the new app needs;
+            the update is skipped if the device has older assets. Leave empty to turn updates off.
+
+    config MICRO_OTA_CHECK_HOURS
+        int "Hours between update checks"
+        default 12
+        range 1 168
+
+endmenu
